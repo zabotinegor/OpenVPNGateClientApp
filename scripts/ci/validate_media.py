@@ -44,7 +44,15 @@ def validate(repository: str, head: str, repo_token: str, media_token: str, fetc
     if link.get("type") != "submodule":
         return ["media is not a submodule at this head"]
     owner = repository.split("/")[0]
-    tree = fetch(f"{api}/{owner}/{MEDIA_REPOSITORY}/git/trees/{link['sha']}?recursive=1", media_token)
+    # Release checkout follows .gitmodules, so the recorded URL must name the repository validated here.
+    url = f"https://github.com/{owner}/{MEDIA_REPOSITORY}.git"
+    if link.get("submodule_git_url") != url:
+        return [f"media submodule URL must be {url}"]
+    # The Trees API also accepts tree IDs; only a commit can be checked out as a submodule.
+    commit = fetch(f"{api}/{owner}/{MEDIA_REPOSITORY}/git/commits/{link['sha']}", media_token)
+    if commit.get("sha") != link["sha"]:
+        return [f"media {link['sha']} is not a commit"]
+    tree = fetch(f"{api}/{owner}/{MEDIA_REPOSITORY}/git/trees/{commit['tree']['sha']}?recursive=1", media_token)
     if tree.get("truncated"):
         return ["media tree listing is truncated"]
     files = {e["path"] for e in tree["tree"] if e["type"] == "blob" and e.get("size", 0) > 0}
