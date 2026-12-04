@@ -29,6 +29,15 @@ jobs:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha }}
 
+      - name: Refuse unvalidated media pointer changes
+        if: github.event_name == 'pull_request'
+        env:
+          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REPO_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/ci/guard_media_change.py
+
       - name: Initialize submodules without private media
         shell: bash
         run: |

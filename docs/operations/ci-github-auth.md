@@ -35,4 +35,5 @@ branches. It reads the pull request's `media` gitlink through the API and fails 
 files `src/copy_drawables.gradle.kts` needs. It never checks out or runs pull request content.
 
 It takes effect only after it is on the default branch. Then add `Media validation` as a required status check in the
-`dev` and `main` rulesets; until both are done, merges are not blocked on it.
+`dev` and `main` rulesets. Until the target branch requires it, `scripts/ci/guard_media_change.py` fails any
+pull request build that changes the `media` pointer.
