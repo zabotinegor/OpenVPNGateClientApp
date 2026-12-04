@@ -39,6 +39,12 @@ class ValidateMediaTests(unittest.TestCase):
         files = {p.removeprefix("media/") for p in placeholder_media.FILES}
         self.assertEqual(media.missing_assets(files), [])
 
+    def test_placeholder_splash_is_a_one_shot_animation(self):
+        data = placeholder_media.GIF
+        control = b"\x21\xf9\x04\x00\x0a\x00"  # graphic control with a nonzero delay
+        self.assertEqual(data.count(control), 2)
+        self.assertNotIn(b"NETSCAPE", data)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -4,7 +4,6 @@
 PR workflows run code controlled by the PR author, so they must never receive the media App signing key. Only
 release builds from protected refs check out the real media submodule.
 """
-import base64
 import struct
 import sys
 import zlib
@@ -20,7 +19,22 @@ def png(width: int, height: int) -> bytes:
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
 
 
-GIF = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7")
+def gif() -> bytes:
+    """A two-frame animation that plays once (no loop extension).
+
+    The splash screen continues only when the animation reports completion, which a still image never does.
+    """
+    def frame(lzw: bytes) -> bytes:
+        delay = struct.pack("<H", 10)  # hundredths of a second
+        control = b"\x21\xf9\x04\x00" + delay + b"\x00\x00"
+        descriptor = b"\x2c" + struct.pack("<HHHHB", 0, 0, 1, 1, 0)
+        return control + descriptor + b"\x02\x02" + lzw + b"\x00"
+
+    screen = struct.pack("<HHBBB", 1, 1, 0x80, 0, 0) + b"\x00\x00\x00\xff\xff\xff"
+    return b"GIF89a" + screen + frame(b"\x44\x01") + frame(b"\x4c\x01") + b"\x3b"
+
+
+GIF = gif()
 
 FILES = {
     "media/Logo/appicon.png": png(512, 512),
