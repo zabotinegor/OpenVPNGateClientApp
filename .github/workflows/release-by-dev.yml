@@ -90,6 +90,8 @@ jobs:
           fi
 
   build:
+    # The media App key exists only in this environment, limited to protected refs.
+    environment: media-read
     name: Build and Release
     needs: detect-changes
     if: needs.detect-changes.outputs.has_code_changes == 'true'

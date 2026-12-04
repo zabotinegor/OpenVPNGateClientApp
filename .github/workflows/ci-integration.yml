@@ -9,8 +9,8 @@ name: Integration CI
 # before manual/API dispatch will work. A feature PR cannot bootstrap its own
 # integration gate until that installation prerequisite is met.
 #
-# The private media submodule is fetched from TRUSTED dev with a checkout-only
-# credential before any PR code is merged. No PAT, signing key, write token or
+# PR code is built with placeholder media: no private-media credential exists in
+# this workflow. No PAT, signing key, write token or
 # cached credential is passed into Gradle or arbitrary PR code. publish-evidence
 # runs only dev's trusted integration script; it never checks out the PR.
 
@@ -101,12 +101,13 @@ jobs:
 
       # First validate the executable application wrapper from trusted dev
       # before the engine's unrecognized (and unused) wrapper JAR is present.
-      # Fetch private media while still on trusted dev; the token is not kept.
-      - name: Initialize trusted dev private submodules
-        uses: ./.github/actions/checkout-private-submodules
-        with:
-          client-id: ${{ vars.MEDIA_APP_CLIENT_ID }}
-          private-key: ${{ secrets.MEDIA_APP_PRIVATE_KEY }}
+      # This job runs PR code, so it uses placeholder media and no private key.
+      - name: Initialize trusted dev submodules without private media
+        shell: bash
+        run: |
+          set -euo pipefail
+          git submodule update --init --recursive -- src/external/OpenVPNEngine
+          python3 -I scripts/ci/placeholder_media.py .
 
       - name: Validate dispatch and prepare exact merge tree
         id: prepare
@@ -139,8 +140,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          git submodule update --init --recursive
-          if git submodule status --recursive | grep -E '^[+-U]'; then
+          # media is private and replaced by placeholders here; only the public engine tree is verified.
+          git submodule update --init --recursive -- src/external/OpenVPNEngine
+          if git submodule status --recursive -- src/external/OpenVPNEngine | grep -E '^[+-U]'; then
             echo 'Integration submodules are not at the merged gitlink SHAs' >&2
             exit 1
           fi

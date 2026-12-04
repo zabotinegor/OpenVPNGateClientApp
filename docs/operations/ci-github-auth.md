@@ -2,19 +2,28 @@
 
 | Need | Credential | Scope |
 |---|---|---|
-| Check out the private `media` submodule | Installation token of the `ovg-media-read-zabotinegor` GitHub App, minted per job | Contents: read on `OpenVPNGateClientMedia` only, expires within an hour, revoked at job end |
+| Check out the private `media` submodule (release builds only) | Installation token of the `ovg-media-read-zabotinegor` GitHub App, minted per job | Contents: read on `OpenVPNGateClientMedia` only, expires within an hour, revoked at job end |
 | `src/external/OpenVPNEngine` and its submodules | None (public repositories) | - |
 | Release tags and GitHub releases | The job's built-in `GITHUB_TOKEN` | `contents: write` on this repository, release jobs only |
 
 No personal access token is used. `GH_PAT` is obsolete and can be deleted once a release has succeeded.
 
-Configuration: repository variable `MEDIA_APP_CLIENT_ID` and secret `MEDIA_APP_PRIVATE_KEY`. The App has no webhook and
+Configuration: repository variable `MEDIA_APP_CLIENT_ID` and secret `MEDIA_APP_PRIVATE_KEY` in the `media-read` environment only (never a repository secret). The App has no webhook and
 is installed on the media repository only. Rotate by generating a new private key in the App settings, replacing the
 secret, then deleting the old key.
 
 Tags created with `GITHUB_TOKEN` do not start other workflows. This changes nothing today: automated tags contain
 `-auto`, which `release-by-tag.yml` ignores. Manually pushed `v*` tags still start it.
 
-Limits: pull requests from forks receive no secrets, so their build cannot fetch `media`. A pull request from a branch of
-this repository runs its own workflow files and can therefore use the App key; write access to this repository implies
-read access to the media repository.
+## Why pull request builds never get the key
+
+A same-repository pull request runs its own workflow files, so any secret it can reference can be copied by its author,
+and a copied App private key keeps working until rotated. Therefore:
+
+- pull request and integration builds use `scripts/ci/placeholder_media.py` instead of the `media` submodule, so their
+  APKs carry placeholder icon, banner and splash images;
+- only the `release-by-*` jobs use the `media-read` environment, whose deployment policy admits `main`, `dev` and `v*`
+  tags;
+- `main` and `dev` accept changes through pull requests only, and a tag ruleset limits who can create `v*` tags.
+
+Residual: a collaborator who can merge a reviewed change into `dev` or `main` can still reach the key.

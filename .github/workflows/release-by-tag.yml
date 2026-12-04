@@ -11,6 +11,8 @@ concurrency:
 
 jobs:
   build:
+    # The media App key exists only in this environment, limited to protected refs.
+    environment: media-read
     name: Build and Release
     runs-on: ubuntu-latest
     # Tags and releases of this repository only, using the built-in token. Tags it creates do not start other

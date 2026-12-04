@@ -24,10 +24,10 @@ class AndroidCiGateWorkflowTests(unittest.TestCase):
         self.assertIn("  workflow_call:", build)
         self.assertNotRegex(build.split("permissions:", 1)[0], r"(?m)^  pull_request:")
         self.assertIn("uses: ./.github/workflows/build-by-pull-request.yml", entry)
-        # Only the media checkout token is forwarded; never every secret.
-        self.assertNotIn("secrets: inherit", entry)
-        self.assertIn("MEDIA_APP_PRIVATE_KEY: ${{ secrets.MEDIA_APP_PRIVATE_KEY }}", entry)
-        self.assertRegex(build, r"(?s)workflow_call:\s+secrets:\s+MEDIA_APP_PRIVATE_KEY:\s+required: true")
+        # PR code never receives the media signing key.
+        self.assertNotIn("secrets:", entry)
+        self.assertNotIn("MEDIA_APP_PRIVATE_KEY", entry + build)
+        self.assertIn("scripts/ci/placeholder_media.py", build)
         # No token must stay in the checkout's git config while PR code runs.
         checkout = build.split("- name: Checkout code", 1)[1].split("- name:", 1)[0]
         self.assertIn("submodules: false", checkout)
@@ -42,6 +42,15 @@ class AndroidCiGateWorkflowTests(unittest.TestCase):
         self.assertIn("repositories: OpenVPNGateClientMedia\n", action)
         self.assertEqual(re.findall(r"permission-[a-z-]+: \w+", action), ["permission-contents: read"])
         self.assertRegex(action, r"create-github-app-token@[0-9a-f]{40} ")
+
+    def test_media_key_is_only_used_by_protected_release_jobs(self):
+        for path in WORKFLOWS.glob("*.yml"):
+            text = path.read_text(encoding="utf-8")
+            if path.name.startswith("release-by-"):
+                self.assertIn("environment: media-read\n", text, path.name)
+            else:
+                self.assertNotIn("MEDIA_APP_PRIVATE_KEY", text, path.name)
+                self.assertNotIn("checkout-private-submodules", text, path.name)
 
     def test_gate_is_published_from_live_current_head_only(self):
         entry = read(".github/workflows/ci-pr.yml")
@@ -96,8 +105,8 @@ class AndroidCiGateWorkflowTests(unittest.TestCase):
         build = entry.split("  integration-build:", 1)[1].split("  publish-evidence:", 1)[0]
         self.assertNotIn("statuses: write", build)
         self.assertIn("persist-credentials: false", build)
-        self.assertEqual(build.count("secrets.MEDIA_APP_PRIVATE_KEY"), 1)
-        self.assertIn("uses: ./.github/actions/checkout-private-submodules", build)
+        self.assertNotIn("MEDIA_APP_PRIVATE_KEY", entry)
+        self.assertIn("scripts/ci/placeholder_media.py", build)
         self.assertIn("cache-disabled: true", build)
         self.assertIn("testDebugUnitTestApp", build)
         self.assertIn("assembleDebugApp", build)
@@ -110,7 +119,7 @@ class AndroidCiGateWorkflowTests(unittest.TestCase):
         build = entry.split("  integration-build:", 1)[1].split("  publish-evidence:", 1)[0]
         initial_checkout = build.index("- name: Checkout trusted dev without submodules")
         wrapper_validation = build.index("- name: Set up Gradle without caching PR code")
-        trusted_submodules = build.index("- name: Initialize trusted dev private submodules")
+        trusted_submodules = build.index("- name: Initialize trusted dev submodules without private media")
         merge_preparation = build.index("- name: Validate dispatch and prepare exact merge tree")
         merged_wrapper_guard = build.index("- name: Check exact merge retains validated application wrapper")
         submodule_verification = build.index("- name: Verify merged submodule pointers")
@@ -121,8 +130,7 @@ class AndroidCiGateWorkflowTests(unittest.TestCase):
         )
         self.assertIn("submodules: false", build[initial_checkout:wrapper_validation])
         self.assertIn("validate-wrappers: true", build[wrapper_validation:trusted_submodules])
-        self.assertIn("uses: ./.github/actions/checkout-private-submodules", build[trusted_submodules:merge_preparation])
-        self.assertEqual(build.count("secrets.MEDIA_APP_PRIVATE_KEY"), 1)
+        self.assertIn("scripts/ci/placeholder_media.py", build[trusted_submodules:merge_preparation])
         self.assertEqual(build.count("persist-credentials: false"), 1)
         self.assertIn('git diff --quiet "$BASE_SHA" -- src/gradle/wrapper/gradle-wrapper.jar',
                       build[merged_wrapper_guard:submodule_verification])

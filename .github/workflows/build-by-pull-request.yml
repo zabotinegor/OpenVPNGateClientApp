@@ -3,9 +3,6 @@ name: PR Build Check
 on:
   # Called by ci-pr.yml so the PR gets one build run and one CI Gate status.
   workflow_call:
-    secrets:
-      MEDIA_APP_PRIVATE_KEY:
-        required: true
   workflow_dispatch:
 
 permissions:
@@ -32,11 +29,12 @@ jobs:
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha }}
 
-      - name: Initialize submodules
-        uses: ./.github/actions/checkout-private-submodules
-        with:
-          client-id: ${{ vars.MEDIA_APP_CLIENT_ID }}
-          private-key: ${{ secrets.MEDIA_APP_PRIVATE_KEY }}
+      - name: Initialize submodules without private media
+        shell: bash
+        run: |
+          set -euo pipefail
+          git submodule update --init --recursive -- src/external/OpenVPNEngine
+          python3 -I scripts/ci/placeholder_media.py .
 
       - name: Set build metadata
         id: build_meta
