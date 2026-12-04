@@ -361,7 +361,7 @@ pipeline file in this repository.
 | SWIG | `apt-get install swig` (unpinned) | same |
 | SDK build-tools 36.0.0, CMake 3.22.1, NDK 29.0.14206865 | installed explicitly with `sdkmanager` | **not installed explicitly**; relies on runner image and AGP auto-download |
 | Gradle setup | `setup-gradle@v3` with `gradle-version: wrapper` and `cache-read-only: true`; `setup-java` also uses `cache: 'gradle'` | `setup-gradle@v3` with `gradle-version: wrapper` and `cache-read-only: false` set explicitly in all three files; `setup-java` has no `cache:` input |
-| Checkout credentials | `persist-credentials: false` on the checkout; checkout token is `GH_PAT` | checkout uses the `GH_PAT` token with the default credential persistence (`persist-credentials` is not set in the release workflows) |
+| Checkout credentials | `persist-credentials: false` on the checkout; no credential: placeholder media ([CI GitHub authentication](ci-github-auth.md)) | real `media` through the `media-read` environment; tags and releases use `GITHUB_TOKEN`, `persist-credentials: false` |
 | Signing | **none** (no keystore step; unsigned release sanity build only) | `Decode Keystore` step in each workflow: `SIGNING_KEY_BASE64` is decoded to `src/keystore.jks` and `src/keystore.properties` is written from `KEY_ALIAS`, `KEY_PASSWORD`, `STORE_PASSWORD`; the `release` signing config in `mobile` and `tv` reads that file |
 | Version metadata | no release version is derived; the PR head's short commit SHA names the debug artifacts | derived per workflow (see the next section); `versionName` and `versionCode` are passed to Gradle as `-PappVersionName`, `-PappVersionCodeMobile`, `-PappVersionCodeTv` |
 | Artifacts | debug APKs (`upload-artifact`), unsigned release sanity build | staged APK and AAB per launcher, renamed to `OpenVPNGateClient_<launcher>_<version>_build<N>.{apk,aab}` and attached to a GitHub release |
@@ -386,7 +386,7 @@ no cancel-in-progress), so release builds run one at a time.
 | Release-notes translation | after a newly created version, an `auto-translate` call per language in `RELEASE_NOTES_AUTO_TRANSLATE_LANGUAGES_JSON` (`en`, `ru`, `pl`; source locale `en`) | same | same |
 | Signing | `Decode Keystore` (`SIGNING_KEY_BASE64`, `KEY_ALIAS`, `KEY_PASSWORD`, `STORE_PASSWORD`), then `./gradlew --no-daemon --stacktrace stageReleaseArtifacts` in `src/` | `Decode Keystore`, then `./gradlew stageReleaseArtifacts` in `src/` | same as main |
 | Gradle cache | `setup-gradle@v3`, `cache-read-only: false` | same | same |
-| Secrets and variables used | `GH_PAT`, `SIGNING_KEY_BASE64`, `KEY_ALIAS`, `KEY_PASSWORD`, `STORE_PASSWORD`, `VERSIONS_API_KEY`; vars `PRIMARY_SERVERS_URL`, `FALLBACK_SERVERS_URL`, `VERSIONS_API_BASE_URL` | same | same |
+| Secrets and variables used | `MEDIA_APP_PRIVATE_KEY`, `MEDIA_APP_CLIENT_ID` (variable), `SIGNING_KEY_BASE64`, `KEY_ALIAS`, `KEY_PASSWORD`, `STORE_PASSWORD`, `VERSIONS_API_KEY`; vars `PRIMARY_SERVERS_URL`, `FALLBACK_SERVERS_URL`, `VERSIONS_API_BASE_URL` | same | same |
 | Azure | none | none | none |
 
 Contract tests for the signing and cache statements above:
@@ -631,8 +631,9 @@ paths require full CI. Unknown or missing classification cannot yield green
 status. When the classifier does not yet exist on `dev`, the safe fallback is a
 full build.
 
-The reusable build receives only the `GH_PAT` secret (not every repository
-secret), and the media checkout uses `persist-credentials: false`. The gate job
+The reusable build receives no secret and uses placeholder media; its checkout uses
+`persist-credentials: false`. The media App key is only an environment secret of `media-read`
+([CI GitHub authentication](ci-github-auth.md)); never add it as a repository secret. The gate job
 publishes **CI Gate** only while the live PR is open and its head and target base
 branch tip still match the run. If the base advanced, the gate fails closed, and a
 new `pull_request` event (push or "Update branch") is needed, because a plain
@@ -640,9 +641,8 @@ re-run reuses the original event payload.
 
 Known limitations:
 
-- The PAT is still available to the build job for the private media submodule
-  fetch. A read-only media token, or a job that fetches media without running PR
-  code, would close this.
+- PR and integration builds do not compile the real media assets; `Media validation` checks the recorded revision
+  and required file names only.
 - `pull_request` workflows come from the PR itself, so a same-repository author
   can still alter the gate publisher until it runs from a protected-base revision.
 - Commit statuses attach to a head SHA, not to a base. A CI Gate success stays on
@@ -671,9 +671,7 @@ skipped build).
 `ci-integration.yml` is the trusted `workflow_dispatch` fallback. It validates the
 PR, head and base values, runs against the exact merge of the PR head and the live
 `dev` tip, and verifies GitHub's merge commit parents and tree before publishing
-**Integration CI Gate**. The private media submodule is fetched only during
-checkout of the trusted base, with non-persisted credentials. The merged PR code
-never receives a PAT or signing key. Both gates fail closed if evidence is
+**Integration CI Gate**. It uses placeholder media and receives no PAT, App key or signing key. Both gates fail closed if evidence is
 missing, stale or contradictory.
 
 **Bootstrap limitation:** GitHub dispatches a `workflow_dispatch` workflow only

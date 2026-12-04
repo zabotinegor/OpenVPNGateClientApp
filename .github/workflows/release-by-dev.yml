@@ -18,6 +18,8 @@ jobs:
   detect-changes:
     name: Detect Code Changes
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     outputs:
       has_code_changes: ${{ steps.check.outputs.has_code_changes }}
     steps:
@@ -26,7 +28,7 @@ jobs:
         with:
           fetch-depth: 0
           submodules: false
-          token: ${{ secrets.GH_PAT }}
+          persist-credentials: false
 
       - name: Detect code changes
         id: check
@@ -88,10 +90,16 @@ jobs:
           fi
 
   build:
+    # The media App key exists only in this environment, limited to protected refs.
+    environment: media-read
     name: Build and Release
     needs: detect-changes
     if: needs.detect-changes.outputs.has_code_changes == 'true'
     runs-on: ubuntu-latest
+    # Tags and releases of this repository only, using the built-in token. Tags it creates do not start other
+    # workflows; the automated '-auto' tags are ignored by release-by-tag anyway.
+    permissions:
+      contents: write
     env:
       ORG_GRADLE_PROJECT_PRIMARY_SERVERS_URL: ${{ vars.PRIMARY_SERVERS_URL }}
       ORG_GRADLE_PROJECT_FALLBACK_SERVERS_URL: ${{ vars.FALLBACK_SERVERS_URL }}
@@ -106,8 +114,14 @@ jobs:
         with:
           fetch-depth: 0
           fetch-tags: true
-          submodules: recursive
-          token: ${{ secrets.GH_PAT }}
+          submodules: false
+          persist-credentials: false
+
+      - name: Initialize submodules
+        uses: ./.github/actions/checkout-private-submodules
+        with:
+          client-id: ${{ vars.MEDIA_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MEDIA_APP_PRIVATE_KEY }}
 
       - name: Validate production endpoint configuration
         shell: bash
@@ -257,7 +271,7 @@ jobs:
       - name: Create Git Tag
         uses: actions/github-script@v7
         with:
-          github-token: ${{ secrets.GH_PAT }}
+          github-token: ${{ github.token }}
           script: |
             const tag = '${{ steps.versioning.outputs.tag }}';
             const sha = context.sha;
@@ -282,7 +296,7 @@ jobs:
       - name: Publish Beta Release
         uses: ncipollo/release-action@v1
         with:
-          token: ${{ secrets.GH_PAT }}
+          token: ${{ github.token }}
           tag:   ${{ steps.versioning.outputs.tag }}
           name:  "Beta Release ${{ steps.versioning.outputs.tag }}"
           body: |
