@@ -22,8 +22,8 @@ and a copied App private key keeps working until rotated. Therefore:
 
 - pull request and integration builds use `scripts/ci/placeholder_media.py` instead of the `media` submodule, so their
   APKs carry placeholder icon, banner and splash images;
-- only the `release-by-*` jobs use the `media-read` environment, whose deployment policy admits `main`, `dev` and `v*`
-  tags;
+- only the `release-by-*` jobs use the `media-read` environment, whose deployment policy admits `main`, `dev` and
+  exact `vX.Y.Z` / `vX.Y.Z-beta.N` tags (never a `v*` wildcard: automated `-auto` tags are not restricted by the ruleset);
 - `main` and `dev` accept changes through pull requests only, and a tag ruleset limits who can create `v*` tags.
 
 Residual: a collaborator who can merge a reviewed change into `dev` or `main` can still reach the key.
