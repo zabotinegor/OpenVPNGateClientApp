@@ -86,7 +86,7 @@ jobs:
       pull-requests: write
     # Pass only the token the media checkout needs, not every repository secret.
     secrets:
-      GH_PAT: ${{ secrets.GH_PAT }}
+      MEDIA_APP_PRIVATE_KEY: ${{ secrets.MEDIA_APP_PRIVATE_KEY }}
 
   gate:
     name: Publish CI Gate status

@@ -26,12 +26,22 @@ class AndroidCiGateWorkflowTests(unittest.TestCase):
         self.assertIn("uses: ./.github/workflows/build-by-pull-request.yml", entry)
         # Only the media checkout token is forwarded; never every secret.
         self.assertNotIn("secrets: inherit", entry)
-        self.assertIn("GH_PAT: ${{ secrets.GH_PAT }}", entry)
-        self.assertRegex(build, r"(?s)workflow_call:\s+secrets:\s+GH_PAT:\s+required: true")
-        # The PAT must not stay in the checkout's git config while PR code runs.
+        self.assertIn("MEDIA_APP_PRIVATE_KEY: ${{ secrets.MEDIA_APP_PRIVATE_KEY }}", entry)
+        self.assertRegex(build, r"(?s)workflow_call:\s+secrets:\s+MEDIA_APP_PRIVATE_KEY:\s+required: true")
+        # No token must stay in the checkout's git config while PR code runs.
         checkout = build.split("- name: Checkout code", 1)[1].split("- name:", 1)[0]
-        self.assertIn("token: ${{ secrets.GH_PAT }}", checkout)
+        self.assertIn("submodules: false", checkout)
         self.assertIn("persist-credentials: false", checkout)
+
+    def test_no_workflow_uses_a_personal_access_token(self):
+        for path in WORKFLOWS.glob("*.yml"):
+            self.assertNotIn("GH_PAT", path.read_text(encoding="utf-8"), path.name)
+
+    def test_media_token_is_read_only_and_single_repository(self):
+        action = read(".github/actions/checkout-private-submodules/action.yml")
+        self.assertIn("repositories: OpenVPNGateClientMedia\n", action)
+        self.assertEqual(re.findall(r"permission-[a-z-]+: \w+", action), ["permission-contents: read"])
+        self.assertRegex(action, r"create-github-app-token@[0-9a-f]{40} ")
 
     def test_gate_is_published_from_live_current_head_only(self):
         entry = read(".github/workflows/ci-pr.yml")
@@ -86,8 +96,8 @@ class AndroidCiGateWorkflowTests(unittest.TestCase):
         build = entry.split("  integration-build:", 1)[1].split("  publish-evidence:", 1)[0]
         self.assertNotIn("statuses: write", build)
         self.assertIn("persist-credentials: false", build)
-        self.assertEqual(build.count("secrets.GH_PAT"), 1)
-        self.assertIn("submodules: recursive", build)
+        self.assertEqual(build.count("secrets.MEDIA_APP_PRIVATE_KEY"), 1)
+        self.assertIn("uses: ./.github/actions/checkout-private-submodules", build)
         self.assertIn("cache-disabled: true", build)
         self.assertIn("testDebugUnitTestApp", build)
         self.assertIn("assembleDebugApp", build)
@@ -111,9 +121,9 @@ class AndroidCiGateWorkflowTests(unittest.TestCase):
         )
         self.assertIn("submodules: false", build[initial_checkout:wrapper_validation])
         self.assertIn("validate-wrappers: true", build[wrapper_validation:trusted_submodules])
-        self.assertIn("submodules: recursive", build[trusted_submodules:merge_preparation])
-        self.assertEqual(build.count("secrets.GH_PAT"), 1)
-        self.assertEqual(build.count("persist-credentials: false"), 2)
+        self.assertIn("uses: ./.github/actions/checkout-private-submodules", build[trusted_submodules:merge_preparation])
+        self.assertEqual(build.count("secrets.MEDIA_APP_PRIVATE_KEY"), 1)
+        self.assertEqual(build.count("persist-credentials: false"), 1)
         self.assertIn('git diff --quiet "$BASE_SHA" -- src/gradle/wrapper/gradle-wrapper.jar',
                       build[merged_wrapper_guard:submodule_verification])
         self.assertIn("cache-disabled: true", build[wrapper_validation:trusted_submodules])

@@ -4,7 +4,7 @@ on:
   # Called by ci-pr.yml so the PR gets one build run and one CI Gate status.
   workflow_call:
     secrets:
-      GH_PAT:
+      MEDIA_APP_PRIVATE_KEY:
         required: true
   workflow_dispatch:
 
@@ -27,11 +27,16 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          submodules: recursive
-          token: ${{ secrets.GH_PAT }}
-          # Do not leave the PAT in the checkout's git config while PR code runs.
+          submodules: false
+          # Do not leave a token in the checkout's git config while PR code runs.
           persist-credentials: false
           ref: ${{ github.event.pull_request.head.sha }}
+
+      - name: Initialize submodules
+        uses: ./.github/actions/checkout-private-submodules
+        with:
+          client-id: ${{ vars.MEDIA_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MEDIA_APP_PRIVATE_KEY }}
 
       - name: Set build metadata
         id: build_meta

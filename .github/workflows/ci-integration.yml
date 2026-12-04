@@ -101,15 +101,12 @@ jobs:
 
       # First validate the executable application wrapper from trusted dev
       # before the engine's unrecognized (and unused) wrapper JAR is present.
-      # Fetch private media while still on trusted dev; the PAT is not kept.
+      # Fetch private media while still on trusted dev; the token is not kept.
       - name: Initialize trusted dev private submodules
-        uses: actions/checkout@v4
+        uses: ./.github/actions/checkout-private-submodules
         with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
-          submodules: recursive
-          token: ${{ secrets.GH_PAT }}
-          persist-credentials: false
+          client-id: ${{ vars.MEDIA_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MEDIA_APP_PRIVATE_KEY }}
 
       - name: Validate dispatch and prepare exact merge tree
         id: prepare
@@ -137,7 +134,7 @@ jobs:
 
       # After the trusted preparation above, never pass a credential to the
       # merged pull request code. If an updated submodule needs private access,
-      # the step fails closed rather than exposing the checkout PAT.
+      # the step fails closed rather than exposing a checkout token.
       - name: Verify merged submodule pointers
         shell: bash
         run: |
