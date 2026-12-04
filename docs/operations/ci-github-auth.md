@@ -22,8 +22,17 @@ and a copied App private key keeps working until rotated. Therefore:
 
 - pull request and integration builds use `scripts/ci/placeholder_media.py` instead of the `media` submodule, so their
   APKs carry placeholder icon, banner and splash images;
-- only the `release-by-*` jobs use the `media-read` environment, whose deployment policy admits `main`, `dev` and
+- only the `release-by-*` jobs and `media-validate.yml` use the `media-read` environment, whose deployment policy admits `main`, `dev` and
   exact `vX.Y.Z` / `vX.Y.Z-beta.N` tags (never a `v*` wildcard: automated `-auto` tags are not restricted by the ruleset);
 - `main` and `dev` accept changes through pull requests only, and a tag ruleset limits who can create `v*` tags.
 
 Residual: a collaborator who can merge a reviewed change into `dev` or `main` can still reach the key.
+
+## Media revision validation
+
+`media-validate.yml` runs on `pull_request_target`, so its definition and `scripts/ci/validate_media.py` come from trusted
+branches. It reads the pull request's `media` gitlink through the API and fails unless that revision exists and has the
+files `src/copy_drawables.gradle.kts` needs. It never checks out or runs pull request content.
+
+It takes effect only after it is on the default branch. Then add `Media validation` as a required status check in the
+`dev` and `main` rulesets; until both are done, merges are not blocked on it.

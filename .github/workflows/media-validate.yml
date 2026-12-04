@@ -1,0 +1,39 @@
+name: Media validation
+
+# pull_request_target runs this definition and the scripts from trusted branches, never from the pull request.
+# Do not add a checkout of the pull request head or run anything it controls: this job holds the media App key.
+on:
+  pull_request_target:
+    branches: [dev, main]
+    types: [opened, synchronize, reopened, ready_for_review, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Media validation
+    runs-on: ubuntu-latest
+    environment: media-read
+    timeout-minutes: 5
+    steps:
+      - name: Checkout trusted code
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          submodules: false
+      - name: Mint read-only media token
+        id: media-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.MEDIA_APP_CLIENT_ID }}
+          private-key: ${{ secrets.MEDIA_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: OpenVPNGateClientMedia
+          permission-contents: read
+      - name: Check the recorded media revision
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          REPO_TOKEN: ${{ github.token }}
+          MEDIA_TOKEN: ${{ steps.media-token.outputs.token }}
+        run: python3 -I scripts/ci/validate_media.py

@@ -48,6 +48,12 @@ class AndroidCiGateWorkflowTests(unittest.TestCase):
             text = path.read_text(encoding="utf-8")
             if path.name.startswith("release-by-"):
                 self.assertIn("environment: media-read\n", text, path.name)
+            elif path.name == "media-validate.yml":
+                # Holds the key, so it must run trusted code only.
+                self.assertIn("pull_request_target:", text)
+                self.assertNotRegex(text, r"(?m)^\s+(ref|repository):")
+                self.assertEqual(text.count("run:"), 1)
+                self.assertIn("run: python3 -I scripts/ci/validate_media.py\n", text)
             else:
                 self.assertNotIn("MEDIA_APP_PRIVATE_KEY", text, path.name)
                 self.assertNotIn("checkout-private-submodules", text, path.name)
