@@ -36,4 +36,4 @@ files `src/copy_drawables.gradle.kts` needs. It never checks out or runs pull re
 
 It takes effect only after it is on the default branch. Then add `Media validation` as a required status check in the
 `dev` and `main` rulesets. Until the target branch requires it, `scripts/ci/guard_media_change.py` fails any
-pull request build that changes the `media` pointer.
+pull request build that changes the `media` pointer, and the integration publisher applies the same rule to the merge commit before posting `Integration CI Gate`.

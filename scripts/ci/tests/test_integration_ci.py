@@ -257,6 +257,17 @@ class FakeApi:
         self.route("GET", f"repos/{REPO}/pulls/5", (200, pull()))
         self.route("GET", f"repos/{REPO}/git/commits/{MERGE}", (200, commit([BASE, HEAD], TREE)))
         self.route("POST", f"repos/{REPO}/statuses/{HEAD}", (201, {"id": 1}))
+        for sha in (BASE, MERGE):
+            self.route("GET", f"repos/{REPO}/contents/media?ref={sha}", (200, {"sha": "m1", "submodule_git_url": "u"}))
+        self.require()
+
+    def require(self, *checks: str) -> None:
+        rules = [{"type": "required_status_checks",
+                  "parameters": {"required_status_checks": [{"context": c} for c in checks]}}]
+        self.route("GET", f"repos/{REPO}/rules/branches/dev?per_page=100", (200, rules))
+
+    def change_media(self) -> None:
+        self.route("GET", f"repos/{REPO}/contents/media?ref={MERGE}", (200, {"sha": "m2", "submodule_git_url": "u"}))
 
     def route(self, method: str, path: str, response: object) -> None:
         self.routes[(method, path)] = response
@@ -327,6 +338,18 @@ class PublishTests(unittest.TestCase):
         self.assertNotIn("/attempts/", body["target_url"])
         self.assertEqual(api.sleeps, [])
         self.assertEqual({call[0] for call in api.calls}, {"GET", "POST"})
+
+    def test_changed_media_without_required_validation_posts_nothing(self):
+        api = FakeApi()
+        api.change_media()
+        self.assert_no_post(api, "media-unvalidated")
+
+    def test_changed_media_with_required_validation_is_published(self):
+        api = FakeApi()
+        api.change_media()
+        api.require("Media validation")
+        self.run_publish(api)
+        self.assertEqual(len(api.posts()), 1)
 
     def test_invalid_tree_output_fails_before_any_api_call(self):
         for tree in ("", "C" * 40, "c" * 39, "c" * 40 + "\n", "xyz"):
