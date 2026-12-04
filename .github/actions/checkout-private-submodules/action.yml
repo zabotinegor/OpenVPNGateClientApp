@@ -1,0 +1,40 @@
+name: Initialize submodules
+description: >-
+  Initializes the public Engine submodule without credentials and the private Media submodule with a short-lived
+  GitHub App installation token limited to read access on that one repository. Nothing is persisted in git config.
+
+inputs:
+  client-id:
+    description: Client ID of the project's read-only media GitHub App
+    required: true
+  private-key:
+    description: Private key of that App
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Mint read-only media token
+      id: media-token
+      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      with:
+        client-id: ${{ inputs.client-id }}
+        private-key: ${{ inputs.private-key }}
+        owner: ${{ github.repository_owner }}
+        repositories: OpenVPNGateClientMedia
+        permission-contents: read
+
+    - name: Initialize submodules
+      shell: bash
+      env:
+        MEDIA_TOKEN: ${{ steps.media-token.outputs.token }}
+      run: |
+        set -euo pipefail
+        git submodule update --init --recursive -- src/external/OpenVPNEngine
+        basic="$(printf 'x-access-token:%s' "$MEDIA_TOKEN" | base64 -w0)"
+        echo "::add-mask::$basic"
+        # The empty first value clears any header already configured for github.com.
+        GIT_CONFIG_COUNT=2 \
+        GIT_CONFIG_KEY_0=http.https://github.com/.extraheader GIT_CONFIG_VALUE_0= \
+        GIT_CONFIG_KEY_1=http.https://github.com/.extraheader GIT_CONFIG_VALUE_1="AUTHORIZATION: basic $basic" \
+          git submodule update --init -- media
