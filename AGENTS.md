@@ -402,6 +402,12 @@ Commit knowledge files to the same branch as the implementation. They travel wit
 - No secret extraction or credential harvesting.
 - No dependency upgrades outside requested scope unless required for a fix.
 
+## Host Resource Rules
+
+- Scheduled and background console tasks on Windows must not depend on Windows Terminal hosting. Keep the Windows default terminal on Console Host: with "Let Windows decide", every console process Task Scheduler starts in the interactive session becomes a Windows Terminal tab, and each tab open/close leaks memory in `WindowsTerminal.exe`. Do not wrap task actions in `conhost --headless` either; native children can lose their console pipe.
+- Before attributing host memory use to a service, separate WSL guest page cache from process memory (guest `free -m` versus Windows `vmmemWSL`) and measure growth over time. A single large number is not a leak.
+- On the Home host, CopilotTools `deploy/home-host/get-host-memory-hygiene.ps1` reports settings drift and the memory band, and `install-host-memory-hygiene.ps1` repairs drift without restarting anything. Do not restart WSL, Docker, the dedicated Chrome or review/CD supervisors to reclaim memory while a deployment, review or CI job is active.
+
 ## Language Policy
 
 - **User-facing communication:** follow the direct user's explicit applicable language preference; otherwise use the language of their current natural-language request. Default to English for language-neutral invocations (for example, a command plus a task URL/ID) without an explicit language preference. Apply this to questions, progress, blockers, recommendations and final summaries, including after resume.
