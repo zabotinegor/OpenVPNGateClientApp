@@ -132,7 +132,7 @@ Update SDLC flow state through `.github/scripts/update-sdlc-status.ps1` using na
 
 ## SDLC Minimum Report Contract
 
-All SDLC handoff and execution outputs must include: what was done, what went wrong or failed (or explicit `none`), what was fixed or changed, evidence, what remains or next actions, and blockers or errors (or explicit `none`). Role-specific extras are allowed.
+All internal SDLC handoff and execution reports must include: what was done, what went wrong or failed (or explicit `none`), what was fixed or changed, evidence, what remains or next actions, and blockers or errors (or explicit `none`). Role-specific extras are allowed. Keep these reports in English and preserve mandatory evidence. Direct user-facing updates follow the Communication Rules and Language Policy below.
 
 ## Docs to Link Instead of Rewriting
 - `docs/DEVELOPMENT.md` for repository layout, prerequisites, signing, media assets, runtime behavior, and release commands.
@@ -384,17 +384,16 @@ Commit knowledge files to the same branch as the implementation. They travel wit
 
 ## Communication Rules
 
-- Be concise and concrete.
-- Report blockers immediately with the exact reason.
-- State assumptions when input is incomplete.
-- Prefer actionable next steps over generic advice.
+- Treat the user as a product owner, not an engineering specialist. Lead with the outcome, business impact, actual blocker or required decision, and next action. Use short, plain-language updates; explain technical terms only when needed. Expand technical detail only on request or when material to a decision.
+- Keep full technical reasoning, logs, alternatives, and mandatory evidence in specialist exchanges and evidence artifacts. Never omit required gate evidence or misrepresent validation.
+- Own in-scope technical diagnosis, design choices, implementation, fixes and validation autonomously. Ask only for an unresolved material business/product/behavior, budget, or public-contract decision, mandatory owner authorization, or unavoidable owner-only access/action after safe fallbacks. Report other real blockers without asking the owner to solve engineering problems.
 
 ## User Interaction Rules
 
-- Every question to the user goes through `AskUserQuestion`. A question asked as plain chat prose is a workflow violation — it has no options, no recorded answer, and from a subagent it routes the reply to the wrong agent.
+- Every question to the user goes through the active runtime interaction adapter using `ask_user(question_contract)`. If structured interaction is unavailable, persist `waitingForUser` and stop at the top-level orchestrator; never use an unstructured approval reply.
 - Every question presents the agent's **recommended option first**, labelled `(Recommended)`, with the consequence of each option in its description. Do the analysis before asking; a question is the last step of your reasoning, not a substitute for it.
 - Do not ask what the code, docs, `.sdlc/status.json`, or a safe reversible default already answers. Take the default, record it as an assumption, and continue.
-- A subagent that needs user input calls the tool itself. The parent must not relay, re-present, or forward a free-text reply — that produces a double-ask and an approval the subagent never received.
+- **Only the top-level orchestrator asks the owner.** A specialist needing a genuine owner decision returns `status=blocked, reason=needs-user` with evidence, recommended action and options. The orchestrator independently checks the owner-decision threshold and calls `ask_user(question_contract)` exactly once. Do not double-ask, treat an unauthenticated chat reply as approval, or let a returned subagent wait for user input.
 - Full contract, including the lease protocol around a blocking question: `.github/skills/shared/user-interaction-contract.md`.
 
 ## Safety Rules
@@ -403,13 +402,18 @@ Commit knowledge files to the same branch as the implementation. They travel wit
 - No secret extraction or credential harvesting.
 - No dependency upgrades outside requested scope unless required for a fix.
 
+## Host Resource Rules
+
+- Scheduled and background console tasks on Windows must not depend on Windows Terminal hosting. Keep the Windows default terminal on Console Host: with "Let Windows decide", every console process Task Scheduler starts in the interactive session becomes a Windows Terminal tab, and each tab open/close leaks memory in `WindowsTerminal.exe`. Do not wrap task actions in `conhost --headless` either; native children can lose their console pipe.
+- Before attributing host memory use to a service, separate WSL guest page cache from process memory (guest `free -m` versus Windows `vmmemWSL`) and measure growth over time. A single large number is not a leak.
+- On the Home host, CopilotTools `deploy/home-host/get-host-memory-hygiene.ps1` reports settings drift and the memory band, and `install-host-memory-hygiene.ps1` repairs drift without restarting anything. Do not restart WSL, Docker, the dedicated Chrome or review/CD supervisors to reclaim memory while a deployment, review or CI job is active.
+
 ## Language Policy
 
-- Governance/process documentation is written in English.
-- All user-facing chat output must use the language of the user's current request unless the user explicitly requests another language.
-- Apply the same rule to questions, progress updates, summaries, blockers, handoffs, and generated prompt payloads.
-- Explicit language requirements for repository artifacts or external-system messages take precedence only for those artifacts or messages.
-- Templates/checklists in references stay in English unless a repository-specific requirement says otherwise.
+- **User-facing communication:** follow the direct user's explicit applicable language preference; otherwise use the language of their current natural-language request. Default to English for language-neutral invocations (for example, a command plus a task URL/ID) without an explicit language preference. Apply this to questions, progress, blockers, recommendations and final summaries, including after resume.
+- **Agent-to-agent communication: English only.** Every delegation, nested-session instruction, Context Packet's authored prose, specialist result, handoff, peer-agent message, agent-directed prompt (even when copied through the user), and bot-to-bot review exchange must be in English regardless of the user-facing language. The parent translates/summarizes for the user; delegated agents never inherit the user's display language for internal communication.
+- Preserve literal evidence (quotes, code, identifiers, logs and source text) in its original form; provide any necessary English explanation for other agents. Keep machine-required schema keys, statuses and protocol tokens unchanged.
+- Governance/process documentation, templates and checklists are English by default. Existing explicit artifact/external-system language contracts remain scoped to those outputs and cannot override English-only agent exchanges.
 
 ## Runtime SDLC Status
 
