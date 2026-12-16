@@ -6,6 +6,54 @@
     Dot-sourced by sync-agent-assets.ps1; not an entry point.
 #>
 
+# Independently supplied at successful install, shared by this clone's linked
+# worktrees. Never read the worktree manifest, URL, includes or global config as authority.
+function Get-TrustedSyncRepository {
+    param([string]$Root)
+    $prev = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = 'Continue'
+        $values = @(git -C $Root config --local --no-includes --get-all copilottools.expectedRepository 2>$null)
+        $rc = $LASTEXITCODE
+    } finally { $ErrorActionPreference = $prev }
+    if ($rc -eq 1 -and $values.Count -eq 0) { return '' }
+    if ($rc -ne 0 -or $values.Count -ne 1 -or $values[0] -cnotmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') {
+        throw 'Trusted repository binding is invalid or ambiguous. Reconcile this clone before syncing.'
+    }
+    return $values[0]
+}
+
+function Resolve-TrustedSyncRepository {
+    param([string]$Root, [string]$ExpectedRepository)
+    $installed = Get-TrustedSyncRepository -Root $Root
+    if ($ExpectedRepository -and ($ExpectedRepository -cnotmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' -or
+        ($installed -and $installed -ine $ExpectedRepository))) {
+        throw 'Explicit repository identity conflicts with the trusted binding.'
+    }
+    if ($ExpectedRepository) { return $ExpectedRepository }
+    return $installed
+}
+
+function Save-TrustedSyncRepository {
+    param([string]$Root, [string]$ExpectedRepository)
+    if ($ExpectedRepository -cnotmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') {
+        throw 'Cannot install an invalid repository binding.'
+    }
+    $installed = Get-TrustedSyncRepository -Root $Root
+    if ($installed) {
+        if ($installed -ine $ExpectedRepository) { throw 'Trusted repository changed before binding installation.' }
+        return
+    }
+    # Git locks the local config. A concurrent conflicting writer must leave an
+    # ambiguous allocation rejected on readback, not silently replace a grant.
+    Invoke-ExternalCommand -FilePath 'git' -Arguments @(
+        '-C', $Root, 'config', '--local', '--no-includes', '--add', 'copilottools.expectedRepository', $ExpectedRepository
+    ) -FailureMessage 'Cannot install trusted repository binding.' | Out-Null
+    if ((Get-TrustedSyncRepository -Root $Root) -ine $ExpectedRepository) {
+        throw 'Trusted repository binding was not confirmed after installation.'
+    }
+}
+
 function Set-RepositoryGitHooksPath {
     param([string]$Root, [string]$SourceRoot, [switch]$DryRun)
     $previousEap = $ErrorActionPreference

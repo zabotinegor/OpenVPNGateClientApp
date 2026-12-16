@@ -208,7 +208,11 @@ try {
         }
     }
 
-    $repositoryOwnedPaths = @(Get-RepositoryOwnedAssets -TargetRoot $targetRootResolved -SourceRoot $tempRoot -Distribution $distribution -ExpectedRepository $ExpectedRepository)
+    $ownershipRepository = $ExpectedRepository
+    if ($targetIsGitWorktree -and (Test-Path -LiteralPath (Join-Path $targetRootResolved '.github/repository-assets.json'))) {
+        $ownershipRepository = Resolve-TrustedSyncRepository -Root $targetRootResolved -ExpectedRepository $ExpectedRepository
+    }
+    $repositoryOwnedPaths = @(Get-RepositoryOwnedAssets -TargetRoot $targetRootResolved -SourceRoot $tempRoot -Distribution $distribution -ExpectedRepository $ownershipRepository)
     $sourceFiles = Get-RelativeFileMap -Root $tempRoot -ScopePaths $normalizedScope -ExcludePattern $ExcludeSyncPathPattern
     $targetFiles = Get-RelativeFileMap -Root $targetRootResolved -ScopePaths $normalizedScope
     foreach ($ownedPath in $repositoryOwnedPaths) {
@@ -312,6 +316,11 @@ try {
     }
 
     . Save-AssetLock
+
+    if ($isFullManifestSync -and -not $DryRun -and $mismatches.Count -eq 0 -and $ExpectedRepository -and
+        $repositoryOwnedPaths.Count -gt 0 -and $gitHooksConfiguration.hooksPath) {
+        Save-TrustedSyncRepository -Root $targetRootResolved -ExpectedRepository $ExpectedRepository
+    }
 
     . Write-SyncReport
 
