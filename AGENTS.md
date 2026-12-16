@@ -20,6 +20,7 @@
   there with their normal severity.
 
 ### CopilotTools-owned mirrored assets (advisory by default)
+- Determine actual ownership using the canonical Git Rules below. Verified product-owned skills and native entrypoints receive normal product review; the mirror-only guidance below does not apply to them.
 - Shared assets under `.github/agents/`, `.github/skills/`, `.github/scripts/`,
   `.github/hooks/`, `.githooks/` and the Agent Sync launchers are maintained in
   `zabotinegor/CopilotTools`. Establish source ownership and, if available,
@@ -77,7 +78,7 @@
 ## OpenVPN Engine Update Workflow (Local AI Agents)
 
 - The Android repository owns the canonical [update-engine skill](.github/skills/update-engine/SKILL.md), its acceptance checklist and native entrypoints. Read the tracked skill from the current Android worktree for upstream refreshes and app-scoped engine changes; do not source this product workflow from CopilotTools. Shared operational rules still come from CopilotTools.
-- The seven tracked update-engine skill/adapter files are product-owned, not synchronized assets. Agent Sync must preserve them and must not regenerate their managed ignore entries. This ownership transfer requires a compatible canonical Agent Sync release before merging or rolling out the migration.
+- The seven tracked update-engine skill/adapter files are declared in [the repository ownership manifest](.github/repository-assets.json). Their migration is not effective until compatible canonical Agent Sync has validated their ownership, tracking and preservation. Until then, do not run the old sync against the adopted files or merge the migration. After validation, maintain these exact product-owned files locally using the ordinary Android SDLC, not tools-fix. Shared files still follow the canonical Git Rules.
 - Context:
   - Engine repository: `https://github.com/zabotinegor/OpenVPNGateClientEngine`.
   - Engine fork source: `schwabe/ics-openvpn`.
@@ -292,19 +293,28 @@ Non-Claude runtimes (OpenCode, Codex, Copilot, Gemini, etc.) never consume sessi
 
 ## Git Rules
 
-- **CopilotTools-synced paths never get a direct fix in a client repository.** Before staging or
-  committing any change to a path under `.github/agents/`, `.github/skills/`, `.github/tools/`,
-  `.github/scripts/`, `.github/hooks/`, `.githooks/`, `.claude/commands/`, `.claude/settings.json`,
-  `.opencode/commands/`, `.opencode/agents/`, `opencode.jsonc`, `.mcp.json`, or `.copilottools/` in a
-  **client** repository (a repo without a `.agenttools-source` marker), stop: that content is owned by
-  CopilotTools and is overwritten by the next `agent-sync`, so a fix committed here is silently lost
-  and never reaches the other repos it is synced into. This applies regardless of which flow
-  discovered the defect — an accepted PR review-bot comment, a code-review or quality-gate fix cycle,
-  or any other in-flight step. Route the fix through `/tools-fix` instead: it edits the CopilotTools
-  source checkout directly, validates, pushes to CopilotTools `main`, and offers to sync the result
-  back into the current worktree so the running flow can pick it up. The one exception is the
-  CopilotTools repository's own session (where `.agenttools-source` exists) — there, edits to these
-  paths are the normal, direct way of working.
+- **Resolve asset ownership before maintenance.** In a client repository, determine
+  ownership from the verified effective CopilotTools distribution and runtime
+  manifests plus the repository's exact-path ownership declaration
+  (`.github/repository-assets.json`, when supported by the installed Agent Sync).
+  A product-owned skill or native entrypoint may be maintained on the client's
+  non-protected working branch only after compatible canonical Agent Sync has
+  validated the declaration, including Git tracking, source-side authorization
+  for any still-distributed collision, and preservation of the file during sync.
+  The declaration alone, a local edit, a path prefix, or Git tracking alone
+  does not establish ownership. If evidence is missing, stale or conflicting,
+  stop the affected maintenance or migration; never treat an unverified claim
+  as authorization to edit a synchronized file.
+- **CopilotTools-owned assets never get a direct fix in a client repository.**
+  Route defects in verified shared assets through
+  `invoke_specialist(role=tools-fix, ...)` to the canonical source, validate
+  there, push to CopilotTools `main` and use the approved sync-back path.
+  This applies to every SDLC step, including review fixes. Verified
+  product-owned assets instead use the ordinary client SDLC, with the same
+  protected-branch, review, QA and CI requirements. Ownership never grants
+  authority to override shared guards, scripts, global runtime settings or
+  mandatory policies. In the CopilotTools source repository itself, continue
+  to follow its direct-main source rules.
 - Use clear commit messages in past tense.
 - Commit only relevant files.
 - Do not rewrite history unless explicitly requested.
