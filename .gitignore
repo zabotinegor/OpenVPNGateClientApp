@@ -75,7 +75,6 @@ docs/qa-evidence
 /.agents/skills/release-flow-orchestrator/SKILL.md
 /.agents/skills/scope-quality-gate/SKILL.md
 /.agents/skills/tools-fix/SKILL.md
-/.agents/skills/update-engine/SKILL.md
 /.agents/skills/user-story-spec/SKILL.md
 /.claude/agents/code-review.md
 /.claude/agents/create-pr.md
@@ -90,7 +89,6 @@ docs/qa-evidence
 /.claude/agents/release-flow-orchestrator.md
 /.claude/agents/review-comments.md
 /.claude/agents/tools-fix.md
-/.claude/agents/update-engine.md
 /.claude/agents/user-story.md
 /.claude/commands/code-review.md
 /.claude/commands/create-pr.md
@@ -106,7 +104,6 @@ docs/qa-evidence
 /.claude/commands/review-comments.md
 /.claude/commands/sdlc-status.md
 /.claude/commands/tools-fix.md
-/.claude/commands/update-engine.md
 /.claude/commands/user-story.md
 /.claude/settings.json
 /.codex/agents/code-implementator.toml
@@ -122,7 +119,6 @@ docs/qa-evidence
 /.codex/agents/release-flow-orchestrator.toml
 /.codex/agents/scope-quality-gate.toml
 /.codex/agents/tools-fix.toml
-/.codex/agents/update-engine.toml
 /.codex/agents/user-story-spec.toml
 /.codex/config.toml
 /.github/agents/code-implementator.agent.md
@@ -138,7 +134,6 @@ docs/qa-evidence
 /.github/agents/release-flow-orchestrator.agent.md
 /.github/agents/scope-quality-gate.agent.md
 /.github/agents/tools-fix.agent.md
-/.github/agents/update-engine.agent.md
 /.github/agents/user-story-spec.agent.md
 /.github/copilottools/distribution.json
 /.github/copilottools/runtimes/claude-cli.json
@@ -373,8 +368,6 @@ docs/qa-evidence
 /.github/skills/shared/user-interaction-contract.md
 /.github/skills/tools-fix/references/issue-intake-template.md
 /.github/skills/tools-fix/SKILL.md
-/.github/skills/update-engine/references/engine-update-checklist.md
-/.github/skills/update-engine/SKILL.md
 /.github/skills/user-story-spec/references/user-story-spec-template.md
 /.github/skills/user-story-spec/SKILL.md
 /.mcp.json

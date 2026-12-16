@@ -1,0 +1,6 @@
+name = "update-engine"
+description = "Run the authoritative Android repository engine update workflow."
+model = "gpt-5.6-terra"
+model_reasoning_effort = "medium"
+sandbox_mode = "workspace-write"
+developer_instructions = "Read and follow .github/skills/update-engine/SKILL.md; it is authoritative."

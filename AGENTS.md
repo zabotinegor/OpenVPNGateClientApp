@@ -75,6 +75,9 @@
 - This project uses ViewBinding and Kotlin-based Android modules. Match the existing style instead of introducing a new UI or DI pattern.
 
 ## OpenVPN Engine Update Workflow (Local AI Agents)
+
+- The Android repository owns the canonical [update-engine skill](.github/skills/update-engine/SKILL.md), its acceptance checklist and native entrypoints. Read the tracked skill from the current Android worktree for upstream refreshes and app-scoped engine changes; do not source this product workflow from CopilotTools. Shared operational rules still come from CopilotTools.
+- The seven tracked update-engine skill/adapter files are product-owned, not synchronized assets. Agent Sync must preserve them and must not regenerate their managed ignore entries. This ownership transfer requires a compatible canonical Agent Sync release before merging or rolling out the migration.
 - Context:
   - Engine repository: `https://github.com/zabotinegor/OpenVPNGateClientEngine`.
   - Engine fork source: `schwabe/ics-openvpn`.
