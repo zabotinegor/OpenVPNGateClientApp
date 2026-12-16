@@ -26,7 +26,7 @@ hooks and managed `.gitignore`, without a sync subagent.
 ## Ownership and client Git-tracking policy
 
 CopilotTools owns the source and tests for all shared agent infrastructure.
-A client repository tracks only the **pre-sync bootstrap**: the `agent-sync`
+A client repository tracks the **pre-sync bootstrap** and explicitly declared product-owned skills and native entrypoints. The bootstrap includes the `agent-sync`
 skill and platform launchers, the sync script and its dot-sourced helpers,
 and native Git hooks/branch guards. Never commit copied infrastructure tests.
 
@@ -34,6 +34,25 @@ Operational SDLC skills, agents, scripts and runtime manifests are copied to
 the local client worktree but individually **gitignored**; existing runtime
 entrypoints expect those local paths. Changing to an external runtime cache
 requires a separate coordinated migration.
+
+Repository-owned skills and entrypoints are declared in the tracked
+`.github/repository-assets.json` (`schemaVersion: 1`, `paths`: exact
+repo-relative file names). Every declared file must be present and Git-tracked.
+The declaration cannot cover scripts, hooks, global settings or runtime registries.
+A path still present in the canonical source requires a temporary, source-owned
+`transferableAssets` grant for that exact repository and path in the distribution
+manifest. In each new clone, the trusted caller supplies the independently
+verified `-ExpectedRepository` on the first preview and full apply. A successful
+full apply records the binding in this clone’s Git metadata, not in product
+files. Linked worktrees and refresh reuse it; a missing or foreign binding
+stops before writes. A consumer cannot
+unilaterally override a shared asset. Agent Sync excludes admitted files from
+copy, deletion, managed ignores, index cleanup and source-byte verification.
+The ownership manifest invalidates the freshness lock when changed. Run a
+compatible bootstrap before checking out or syncing an ownership-transfer PR;
+merge and distribute the consumer-owned assets before retiring the shared copies.
+Remove the temporary transfer entries with the shared assets. Scope requests
+containing only consumer-owned files are not managed sync requests.
 
 CopilotTools test assets are **source-only, not copied at all**:
 `.github/scripts/test-*`, `.github/scripts/run-all-tests.ps1`, and
@@ -116,6 +135,16 @@ root Markdown. Otherwise leave protected root Markdown unchanged.
    Inspect source SHA and add/update/delete categories from its JSON.
    Where tool availability is established, use the same script without
    `-DryRun` for apply. Add `-AllowRootMdSync` only with express approval.
+   If the consumer declares `product_profile`, pass the independently
+   authorized `-ExpectedRepository owner/name` to **both** commands. Never
+   take this identity from the profile or a mutable checkout remote. Missing
+   or mismatched identity and malformed profiles stop the sync before writes.
+   The profile value remains client-owned and its raw JSON is preserved; the
+   surrounding config may still receive synchronized defaults. Consumers
+   without a profile keep the existing behavior.
+   A trusted caller may pass the same explicit identity to
+   `refresh-agent-assets.ps1`; its child refresh and bounded repair carry
+   that argument, never deriving it from the sync result.
 3. **Reconcile safely:** Script-owned asset enumeration, runtime manifests,
    source SHA verification, safe stale deletion, config merges, managed
    ignore generation and post-sync adapters remain authoritative. Never
@@ -145,6 +174,12 @@ root Markdown. Otherwise leave protected root Markdown unchanged.
    consent/credentials or list recovery need user actions. Never request,
    handle, expose or invent a token, ClickUp ID or status.
 6. **Report verified outcome.** Follow the [output contract](#output-format).
+
+For the first ownership-transfer sync in a new clone, add
+`-ExpectedRepository <independently verified owner/repo>` to both dry-run and
+apply. Dry-run never saves it. Never take it from the consumer manifest or
+its remote URL. Never run an older installed bootstrap against ownership
+declarations before the compatible bound installation.
 
 ## Output format
 
