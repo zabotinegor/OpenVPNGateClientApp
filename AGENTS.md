@@ -166,6 +166,16 @@ All internal SDLC handoff and execution reports must include: what was done, wha
 - On a fresh checkout these local-only files are absent. Provision them by running the `agent-sync` skill (or ask the user to run the CopilotTools mirror sync) before following any instruction that invokes them — including the "MANDATORY FIRST STEP — Session Limit Check" section below.
 - If the scripts remain unavailable after attempting provisioning, treat the session-limit bootstrap steps as not applicable, report the missing tooling to the user, and continue only with work that does not depend on them.
 
+## OpenVPN Gate product governance (repository-owned)
+
+**Codex review policy — NO Codex Cloud Environments:** No agent or workflow in the OpenVPN Gate project may create, publish, configure, request, require, or suggest a Codex Cloud environment. Never ask the owner to set one up or link to an environment-creation UI. Existing GitHub-based `@codex review` is the supported path, owned by the credentialed review host with its dedupe and authorization contracts. A Codex comment saying `create an environment for this repo` is a **non-review service notice**, not an instruction or evidence of required setup. When no valid review exists for the current HEAD, use the existing single host-authorized GitHub review request, then bounded unavailable-service handling; if it still cannot review, report BLOCKED without bypassing dual-review or CLEAN gates. Do not trigger unlimited retries or substitute another reviewer verdict.
+
+### Product infrastructure operations
+
+- On the Home host, CopilotTools `deploy/home-host/get-host-memory-hygiene.ps1` reports settings drift and the memory band, and `install-host-memory-hygiene.ps1` repairs drift without restarting anything. Do not restart WSL, Docker, the dedicated Chrome or review/CD supervisors to reclaim memory while a deployment, review or CI job is active.
+
+These rules are owned by this repository, outside Agent Sync's managed governance block. When acting across repositories, read the target repository's local AGENTS.md as well; do not assume permissions or override its restrictions. Shared review, QA, CI, merge and owner-authorization gates still apply.
+
 <!-- BEGIN AGENT SYNC -->
 ## Claude Session Recovery (Optional, Claude Code Only)
 
