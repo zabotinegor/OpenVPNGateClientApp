@@ -19,7 +19,8 @@ function Get-RuntimeLayerHash {
     foreach ($directory in @(
         '.github/copilottools/runtimes',
         '.github/schemas',
-        '.github/scripts/runtime'
+        '.github/scripts/runtime',
+        '.github/scripts/lib/specialist'
     )) {
         $fullDirectory = Join-Path $Root $directory
         if (-not (Test-Path -LiteralPath $fullDirectory)) { continue }
@@ -79,4 +80,13 @@ function Get-ManagedAgentGitignoreHash {
     return (([Security.Cryptography.SHA256]::Create().ComputeHash(
         [Text.Encoding]::UTF8.GetBytes($material.ToString())
     )) | ForEach-Object { $_.ToString('x2') }) -join ''
+}
+
+# Product-owned paths are intentionally excluded from source parity. Changes to
+# the ownership declaration must nevertheless invalidate the sync attestation.
+function Get-RepositoryAssetsHash {
+    param([Parameter(Mandatory)][string]$Root)
+    $path = Join-Path $Root '.github/repository-assets.json'
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return '' }
+    return (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
 }
