@@ -14,10 +14,14 @@ export LC_ALL=C.UTF-8
 mkdir -p "$LOGS"
 cd "$REPO"
 
-if [ ! -d "$SDK/ndk" ] || [ ! -d "$SDK/platforms/android-37.0" ] || ! command -v swig > /dev/null ||
-   [ ! -e src/external/OpenVPNEngine/main/src/main/cpp/openvpn3/CMakeLists.txt ] ||
-   [ ! -e media/Logo/appicon.png ] || [ ! -e src/local.properties ]; then
-  STRICT=1 REPO="$REPO" bash scripts/cloud/setup.sh || exit 1
+ready() {
+  command -v swig > /dev/null && [ -d "$SDK/ndk" ] && [ -d "$SDK/platforms/android-37.0" ] &&
+    [ -e src/external/OpenVPNEngine/main/src/main/cpp/openvpn3/CMakeLists.txt ] &&
+    [ -e media/Logo/appicon.png ] && [ -e src/local.properties ]
+}
+if ! ready; then
+  REPO="$REPO" bash scripts/cloud/setup.sh
+  ready || { echo "setup failed, see above"; exit 1; }
 fi
 
 FAILED=0
