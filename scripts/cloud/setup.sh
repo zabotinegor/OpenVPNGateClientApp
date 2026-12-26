@@ -1,7 +1,10 @@
 #!/bin/bash
 # Android build tools for OpenVPNGateClientApp cloud sessions. Safe to run again.
 set -euo pipefail
-REPO="${REPO:-$PWD/OpenVPNGateClientApp}"
+# The checkout this file is in, or for the copy saved in the environment, the one next to it.
+HERE=$(cd "$(dirname "$0")/../.." && pwd)
+[ -f "$HERE/src/gradlew" ] || HERE=$PWD/OpenVPNGateClientApp
+REPO="${REPO:-$HERE}"
 [ -f "$REPO/src/gradlew" ] || { echo "No OpenVPNGateClientApp here, nothing to do"; exit 0; }
 SDK=/opt/android-sdk
 JDK=/usr/lib/jvm/java-17-openjdk-amd64
