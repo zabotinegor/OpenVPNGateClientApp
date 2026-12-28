@@ -84,8 +84,13 @@ not written out individually. See [api-endpoints.md](api-endpoints.md).
 
 Optional. `APP_SIGNING_KEY` (standard base64 of at least 32 bytes) and `APP_SIGNING_KEY_ID` are
 resolved like the URLs: Gradle property, environment variable, `servers.local.json`. Without a key
-the build does not sign, which is the normal case for source, debug and pull request builds. A key
-without a usable id, or a malformed key, fails the build.
+the build does not sign, which is the normal case for source and debug builds. A key without a usable
+id, or a malformed key, fails the build.
+
+The pull request check is the one exception: its release APKs (the test-signed artifacts) are built
+with the published test key and id `test-1`, so that signing is exercised in a minified build before
+a release. It checks the built APKs for the signing code. A server must never accept that key in
+production, and `release-by-main` fails when it is given the test key or its id.
 
 `APP_SIGNING_REQUIRED=true` (or `-PappSigningRequired=true`) fails a build that has no key. Only
 `release-by-main` sets it. That job takes the key (secret) and the id (variable) from the

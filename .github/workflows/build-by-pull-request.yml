@@ -133,9 +133,30 @@ jobs:
         run: ./gradlew --no-daemon --max-workers=2 :mobile:assembleDebug :tv:assembleDebug --stacktrace
         working-directory: ./src
 
-      - name: Build Release APKs (unsigned sanity check)
+      - name: Build Release APKs (test build, signs requests with the public test key)
+        # The published test key of the request signing contract, not a secret. A release never accepts it.
+        env:
+          APP_SIGNING_KEY: AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=
+          APP_SIGNING_KEY_ID: test-1
+          APP_SIGNING_REQUIRED: 'true'
         run: ./gradlew --no-daemon --max-workers=2 assembleReleaseApp --stacktrace
         working-directory: ./src
+
+      # A build that passes may still have lost the signing code to the shrinker: look into the APKs.
+      - name: Check request signing survived minification
+        run: |
+          set -euo pipefail
+          for app in mobile tv; do
+            apks=(src/$app/build/outputs/apk/release/*.apk)
+            dex="$RUNNER_TEMP/$app.dex"
+            unzip -p "${apks[0]}" 'classes*.dex' > "$dex"
+            for text in X-App-Key X-App-Build X-App-Time X-App-Sign X-App-Device-Token X-App-Device-Sign \
+              HmacSHA256 SHA256withECDSA test-1 AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=; do
+              grep -qaF -- "$text" "$dex" || { echo "::error::$app release APK lacks '$text'"; exit 1; }
+            done
+            echo "$app: request signing is in the minified APK"
+            rm "$dex"
+          done
 
       # Lets the minified build be tried on a device. The key is made here, used once and never
       # stored, so these APKs cannot update or be updated by any other build.
