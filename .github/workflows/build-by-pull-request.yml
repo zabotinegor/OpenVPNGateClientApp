@@ -137,6 +137,24 @@ jobs:
         run: ./gradlew --no-daemon --max-workers=2 assembleReleaseApp --stacktrace
         working-directory: ./src
 
+      # Lets the minified build be tried on a device. The key is made here, used once and never
+      # stored, so these APKs cannot update or be updated by any other build.
+      - name: Sign release APKs with a throwaway key (test builds)
+        run: |
+          set -euo pipefail
+          pass="$(openssl rand -hex 16)"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/throwaway.p12" -storetype PKCS12 -storepass "$pass" \
+            -alias throwaway -keyalg RSA -keysize 2048 -validity 7 -dname "CN=throwaway test build"
+          apksigner="$(ls "$ANDROID_SDK_ROOT"/build-tools/*/apksigner | sort -V | tail -n 1)"
+          for app in mobile tv; do
+            mkdir -p "$RUNNER_TEMP/test-apks/$app"
+            for apk in src/$app/build/outputs/apk/release/*.apk; do
+              "$apksigner" sign --ks "$RUNNER_TEMP/throwaway.p12" --ks-pass "pass:$pass" \
+                --out "$RUNNER_TEMP/test-apks/$app/$(basename "$apk" -unsigned.apk)_${SHORT_SHA}_test-signed.apk" "$apk"
+            done
+          done
+          rm "$RUNNER_TEMP/throwaway.p12"
+
       - name: Rename APKs with commit SHA
         run: |
           set -e
@@ -169,6 +187,22 @@ jobs:
           name: apk-tv-debug_${{ steps.build_meta.outputs.short_sha }}
           path: src/tv/build/outputs/apk/debug/*.apk
           if-no-files-found: warn
+          retention-days: 3
+
+      - name: Upload test-signed release APK (mobile)
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-mobile-release-test-signed_${{ steps.build_meta.outputs.short_sha }}
+          path: ${{ runner.temp }}/test-apks/mobile/*.apk
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Upload test-signed release APK (tv)
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-tv-release-test-signed_${{ steps.build_meta.outputs.short_sha }}
+          path: ${{ runner.temp }}/test-apks/tv/*.apk
+          if-no-files-found: error
           retention-days: 3
 
       - name: Comment PR with APK links
@@ -214,6 +248,8 @@ jobs:
               `Build artifacts for commit \`${sha}\` (${commitTitle}):`,
               `- Mobile APK: ${toLink(mobile)}`,
               `- TV APK: ${toLink(tv)}`,
+              `- Mobile release APK (test-signed): ${toLink(byName(`apk-mobile-release-test-signed_${shortSha}`))}`,
+              `- TV release APK (test-signed): ${toLink(byName(`apk-tv-release-test-signed_${shortSha}`))}`,
               `Run: https://github.com/${owner}/${repo}/actions/runs/${runId}`,
             ].join('\n');
 

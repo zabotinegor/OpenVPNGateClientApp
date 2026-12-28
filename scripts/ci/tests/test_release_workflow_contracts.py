@@ -155,6 +155,19 @@ class GradleCacheContractTests(unittest.TestCase):
         self.assertRegex(setup, r"(?m)^\s+cache-read-only: true\s*$")
 
 
+class TestSignedReleaseApkContractTests(unittest.TestCase):
+    def test_pull_request_release_apks_use_a_throwaway_key_and_no_secret(self):
+        text = read(PULL_REQUEST_WORKFLOWS[1])
+        sign = step(text, "Sign release APKs with a throwaway key (test builds)")
+        self.assertIn("-genkeypair", sign)
+        self.assertIn("openssl rand", sign)
+        self.assertNotIn("secrets.", sign)
+        for app in ("mobile", "tv"):
+            upload = step(text, f"Upload test-signed release APK ({app})")
+            self.assertIn(f"name: apk-{app}-release-test-signed_", upload)
+            self.assertIn("retention-days: 3", upload)
+
+
 class RequestSigningContractTests(unittest.TestCase):
     MAIN = ".github/workflows/release-by-main.yml"
 
