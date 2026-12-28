@@ -125,6 +125,27 @@ class ProbeRequestWorkerTest {
         assertEquals(ListenableWorker.Result.retry(), result)
     }
 
+    @Test
+    fun `doWork returns failure on HTTP 403`() = runBlocking {
+        startKoinWithApi(FakeProbeApi(statusCode = 403))
+
+        assertEquals(ListenableWorker.Result.failure(), buildWorker(serverId = 7).doWork())
+    }
+
+    @Test
+    fun `retries stop at the attempt limit`() = runBlocking {
+        for (status in listOf(429, 500, 503, 418)) {
+            runCatching { stopKoin() }
+            startKoinWithApi(FakeProbeApi(statusCode = status))
+
+            val beforeLast = buildWorker(serverId = 8, attempt = ProbeRequestWorker.MAX_ATTEMPTS - 2)
+            val last = buildWorker(serverId = 8, attempt = ProbeRequestWorker.MAX_ATTEMPTS - 1)
+
+            assertEquals(ListenableWorker.Result.retry(), beforeLast.doWork())
+            assertEquals(ListenableWorker.Result.failure(), last.doWork())
+        }
+    }
+
     // CancellationException must propagate — must not be swallowed by generic catch(Exception)
     @Test(expected = CancellationException::class)
     fun `doWork rethrows CancellationException`() = runBlocking {
@@ -227,8 +248,9 @@ class ProbeRequestWorkerTest {
 
     // ── helpers ──────────────────────────────────────────────────────────────
 
-    private fun buildWorker(serverId: Int): ProbeRequestWorker {
+    private fun buildWorker(serverId: Int, attempt: Int = 0): ProbeRequestWorker {
         return TestListenableWorkerBuilder<ProbeRequestWorker>(context)
+            .setRunAttemptCount(attempt)
             .setInputData(
                 androidx.work.workDataOf(ProbeRequestWorker.KEY_SERVER_ID to serverId)
             )

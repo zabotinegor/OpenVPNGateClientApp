@@ -88,6 +88,8 @@ jobs:
     needs: detect-changes
     if: needs.detect-changes.outputs.has_code_changes == 'true'
     runs-on: ubuntu-latest
+    # Holds the request signing key; the environment must be limited to the main branch.
+    environment: release-signing
     env:
       ORG_GRADLE_PROJECT_PRIMARY_SERVERS_URL: ${{ vars.PRIMARY_SERVERS_URL }}
       ORG_GRADLE_PROJECT_FALLBACK_SERVERS_URL: ${{ vars.FALLBACK_SERVERS_URL }}
@@ -188,10 +190,14 @@ jobs:
 
       - name: Stage Artifacts
         shell: bash
+        env:
+          APP_SIGNING_KEY: ${{ secrets.APP_SIGNING_KEY }}
+          APP_SIGNING_KEY_ID: ${{ vars.APP_SIGNING_KEY_ID }}
+          APP_SIGNING_REQUIRED: 'true'
         run: |
           V=${{ steps.versioning.outputs.version }}
           BUILD_NUMBER=${{ steps.versioning.outputs.build_number }}
-          ./gradlew stageReleaseArtifacts \
+          ./gradlew stageReleaseArtifacts --no-build-cache \
             -PappVersionName="${{ steps.versioning.outputs.version }}" \
             -PappVersionCodeMobile="${{ steps.versioning.outputs.version_code_mobile }}" \
             -PappVersionCodeTv="${{ steps.versioning.outputs.version_code_tv }}"

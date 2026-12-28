@@ -155,5 +155,24 @@ class GradleCacheContractTests(unittest.TestCase):
         self.assertRegex(setup, r"(?m)^\s+cache-read-only: true\s*$")
 
 
+class RequestSigningContractTests(unittest.TestCase):
+    MAIN = ".github/workflows/release-by-main.yml"
+
+    def test_release_from_main_requires_the_key_from_an_environment(self):
+        text = read(self.MAIN)
+        self.assertIn("    environment: release-signing\n", text)
+        stage = step(text, "Stage Artifacts")
+        self.assertIn("APP_SIGNING_KEY: ${{ secrets.APP_SIGNING_KEY }}", stage)
+        self.assertIn("APP_SIGNING_KEY_ID: ${{ vars.APP_SIGNING_KEY_ID }}", stage)
+        self.assertIn("APP_SIGNING_REQUIRED: 'true'", stage)
+
+    def test_no_other_workflow_receives_the_key(self):
+        for path in sorted((REPO / ".github/workflows").glob("*.yml")):
+            if path.name == "release-by-main.yml":
+                continue
+            with self.subTest(workflow=path.name):
+                self.assertNotIn("APP_SIGNING", path.read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()
