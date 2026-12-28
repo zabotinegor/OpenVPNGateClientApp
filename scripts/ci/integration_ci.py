@@ -35,6 +35,10 @@ import urllib.error
 import urllib.request
 from typing import Any, Callable, Mapping, Sequence
 
+# `python3 -I` does not put the script directory on sys.path; the guard is trusted dev code next to this file.
+sys.path.append(os.path.dirname(os.path.abspath(__file__)))
+import guard_media_change  # noqa: E402
+
 CONTEXT = "Integration CI Gate"
 TARGET_BASE_BRANCH = "dev"
 TARGET_BASE_REF = "refs/heads/dev"
@@ -234,6 +238,23 @@ def _read_pull(api: GitHubApi, repo: str, pr: str, head: str) -> dict[str, Any]:
     return pull
 
 
+def _check_media(repo: str, base: str, merge_sha: str, token: str, api_url: str, http: HttpTransport) -> None:
+    """The build used placeholder media, so a changed pointer needs the independent required check."""
+
+    def fetch(url: str, _token: str) -> Any:
+        try:
+            status, payload = http("GET", url.replace("https://api.github.com", api_url.rstrip("/"), 1), token, None)
+        except OSError as exc:
+            raise CiError("api-error", f"media check failed: {type(exc).__name__}") from exc
+        if status != 200 or not isinstance(payload, (dict, list)):
+            raise CiError("api-error", f"media check returned HTTP {status}")
+        return payload
+
+    found = guard_media_change.problem(repo, TARGET_BASE_BRANCH, base, merge_sha, token, fetch)
+    if found:
+        raise CiError("media-unvalidated", found)
+
+
 def publish(env: Mapping[str, str], http: HttpTransport = http_request, sleep: Callable[[float], None] = time.sleep) -> str:
     pr, head, base = read_inputs(env)
     require_dispatch_context(env, base)
@@ -279,6 +300,8 @@ def publish(env: Mapping[str, str], http: HttpTransport = http_request, sleep: C
         break
     if failure is not None:
         raise failure
+
+    _check_media(repo, base, merge_sha, token, api_url, http)
 
     # Last drift check immediately before the only write.
     _check_main_tip(api, repo, base)

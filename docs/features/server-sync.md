@@ -145,6 +145,8 @@ When a VPN disconnect or inactivity event fires, the following code paths can en
 
 In all paths, a server ID of 0 silently suppresses probe enqueue (covers both `LEVEL_NONETWORK` device-loss events and legacy CSV servers that have no integer ID from the v2 API). `ProbeRequestQueue` uses WorkManager `KEEP` deduplication, so rapid re-enqueue for the same server ID does not double-fire. It is wired by Koin in `OpenVpnService.onCreate()` and cleared in `onDestroy()`; `ServerAutoSwitcher.probeRequestQueue` is set from the same Koin instance at that time.
 
+**Delivery limits** (`ProbeRequestWorker`): 202 is success; 403, 404 and 422 are final. 429, 5xx, any other status and network errors are retried with exponential backoff from 30 s, at most 5 attempts in all; then the request is dropped.
+
 See [adb-cookbook.md](../guides/adb-cookbook.md) for logcat filters and device commands useful when verifying these trigger points.
 
 ## Status Sync: Live AIDL Push vs. Snapshot-Poll Fallback

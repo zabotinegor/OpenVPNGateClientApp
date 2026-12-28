@@ -63,6 +63,9 @@ The `core` module requires the following endpoints at build time:
 - `PRIMARY_SERVERS_URL` — primary backend base URL only, for example `https://openvpngateclient.com`
 - `FALLBACK_SERVERS_URL` — full VPN Gate CSV fallback URL, for example `https://www.vpngate.net/api/iphone/`
 
+`APP_SIGNING_KEY` and `APP_SIGNING_KEY_ID` are optional and only enable request signing; see
+[reference/build-config.md](reference/build-config.md#request-signing).
+
 Runtime routes are derived in code from `PRIMARY_SERVERS_URL`:
 - V2 countries: `{PRIMARY_SERVERS_URL}/api/v2/servers/countries/active`
 - V2 servers: `{PRIMARY_SERVERS_URL}/api/v2/servers`
