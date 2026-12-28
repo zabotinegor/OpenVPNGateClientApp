@@ -361,10 +361,10 @@ pipeline file in this repository.
 | SWIG | `apt-get install swig` (unpinned) | same |
 | SDK build-tools 36.0.0, CMake 3.22.1, NDK 29.0.14206865 | installed explicitly with `sdkmanager` | **not installed explicitly**; relies on runner image and AGP auto-download |
 | Gradle setup | `setup-gradle@v3` with `gradle-version: wrapper` and `cache-read-only: true`; `setup-java` also uses `cache: 'gradle'` | `setup-gradle@v3` with `gradle-version: wrapper` and `cache-read-only: false` set explicitly in all three files; `setup-java` has no `cache:` input |
-| Checkout credentials | `persist-credentials: false` on the checkout; no credential: placeholder media ([CI GitHub authentication](ci-github-auth.md)) | real `media` through the `media-read` environment; tags and releases use `GITHUB_TOKEN`, `persist-credentials: false` |
-| Signing | **none** (no keystore step; unsigned release sanity build only) | `Decode Keystore` step in each workflow: `SIGNING_KEY_BASE64` is decoded to `src/keystore.jks` and `src/keystore.properties` is written from `KEY_ALIAS`, `KEY_PASSWORD`, `STORE_PASSWORD`; the `release` signing config in `mobile` and `tv` reads that file |
+| Checkout credentials | `persist-credentials: false` on the checkout; no credential: placeholder media ([CI GitHub authentication](ci-github-auth.md)) | real `media` through the `media-read` environment (`release-signing` for the `main` release); tags and releases use `GITHUB_TOKEN`, `persist-credentials: false` |
+| Signing | no secret; the release APKs sign requests with the published test key, are APK-signed with a key made in the job and uploaded as test builds (`*-release-test-signed_<sha>`, 3 days) | `Decode Keystore` step in each workflow: `SIGNING_KEY_BASE64` is decoded to `src/keystore.jks` and `src/keystore.properties` is written from `KEY_ALIAS`, `KEY_PASSWORD`, `STORE_PASSWORD`; the `release` signing config in `mobile` and `tv` reads that file |
 | Version metadata | no release version is derived; the PR head's short commit SHA names the debug artifacts | derived per workflow (see the next section); `versionName` and `versionCode` are passed to Gradle as `-PappVersionName`, `-PappVersionCodeMobile`, `-PappVersionCodeTv` |
-| Artifacts | debug APKs (`upload-artifact`), unsigned release sanity build | staged APK and AAB per launcher, renamed to `OpenVPNGateClient_<launcher>_<version>_build<N>.{apk,aab}` and attached to a GitHub release |
+| Artifacts | debug APKs and test-signed release APKs (`upload-artifact`) | staged APK and AAB per launcher, renamed to `OpenVPNGateClient_<launcher>_<version>_build<N>.{apk,aab}` and attached to a GitHub release |
 
 ### Release workflows in detail
 
@@ -632,7 +632,7 @@ status. When the classifier does not yet exist on `dev`, the safe fallback is a
 full build.
 
 The reusable build receives no secret and uses placeholder media; its checkout uses
-`persist-credentials: false`. The media App key is only an environment secret of `media-read`
+`persist-credentials: false`. The media App key is only an environment secret of `media-read` and `release-signing`
 ([CI GitHub authentication](ci-github-auth.md)); never add it as a repository secret. The gate job
 publishes **CI Gate** only while the live PR is open and its head and target base
 branch tip still match the run. If the base advanced, the gate fails closed, and a

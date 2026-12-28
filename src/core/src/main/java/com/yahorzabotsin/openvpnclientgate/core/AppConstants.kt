@@ -101,6 +101,12 @@ object PrimaryDomainRoutes {
     fun v2ServersUrl(baseUrl: String): String? =
         buildUrl(baseUrl, "api/v2/servers")
 
+    fun deviceChallengeUrl(baseUrl: String): String? =
+        buildUrl(baseUrl, "api/v1/app-device/challenge")
+
+    fun deviceAttestUrl(baseUrl: String): String? =
+        buildUrl(baseUrl, "api/v1/app-device/attest")
+
     fun sseServersEventsUrl(baseUrl: String): String? =
         buildUrl(baseUrl, "api/v1/servers/events")
 

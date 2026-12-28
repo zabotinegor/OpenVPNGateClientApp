@@ -19,10 +19,15 @@ def png(width: int, height: int) -> bytes:
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b"")
 
 
-def gif() -> bytes:
-    """A two-frame animation that plays once (no loop extension).
+GIF_FRAMES = 10
 
-    The splash screen continues only when the animation reports completion, which a still image never does.
+
+def gif() -> bytes:
+    """A short animation that plays once (no loop extension).
+
+    The splash screen continues only when the animation reports completion. The GIF library reports it while it
+    renders the last but one frame, and it renders the first frame before the app can register its listener. So a
+    two-frame file never reports, and the splash screen stays. More frames leave the listener time to register.
     """
     def frame(lzw: bytes) -> bytes:
         delay = struct.pack("<H", 10)  # hundredths of a second
@@ -31,7 +36,8 @@ def gif() -> bytes:
         return control + descriptor + b"\x02\x02" + lzw + b"\x00"
 
     screen = struct.pack("<HHBBB", 1, 1, 0x80, 0, 0) + b"\x00\x00\x00\xff\xff\xff"
-    return b"GIF89a" + screen + frame(b"\x44\x01") + frame(b"\x4c\x01") + b"\x3b"
+    frames = b"".join(frame(b"\x44\x01" if index % 2 == 0 else b"\x4c\x01") for index in range(GIF_FRAMES))
+    return b"GIF89a" + screen + frames + b"\x3b"
 
 
 GIF = gif()

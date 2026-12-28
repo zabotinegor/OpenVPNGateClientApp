@@ -14,6 +14,7 @@ what matters is what the client actually uses.
 | `GET /api/v2/versions/check-update`, then `GET /api/v1/versions/check-update` | `updates/UpdateCheckRepository.kt` via `ApiConstants.primaryUpdateCheckUrls` — **v2 first, v1 as fallback** |
 | `GET /api/v1/versions/number/{versionName}/build/{buildNumber}?locale=` | `versions/VersionReleaseRepository.kt` |
 | `GET {FALLBACK_SERVERS_URL}` (VPN Gate CSV) | `servers/ServerRepository.kt` |
+| `POST /api/v1/app-device/challenge`, `POST /api/v1/app-device/attest` | `net/device/DeviceAttestation.kt` — only in builds with a signing key |
 
 Update-check query parameters: `platform`, `releaseType`, `currentBuild`, `locale`. `releaseType`
 comes from the `APP_RELEASE_TYPE` build field — see [build-config.md](build-config.md).
@@ -36,6 +37,33 @@ Production builds set `PRIMARY_SERVERS_URL` to the canonical origin `https://ope
 which serves the same contract whether the Azure site or the RackNerd standby is active. Release
 builds reject the retired `openvpngateclient.azurewebsites.net` host; see
 [build-config.md](build-config.md#canonical-origin-safeguards).
+
+## Request signing
+
+Builds with a signing key (see [build-config.md](build-config.md#request-signing)) add headers to
+every request whose scheme, host and port are those of `PRIMARY_SERVERS_URL`, and to no other. The
+signing interceptor runs per redirect hop, so headers never travel to another host. Builds without
+a key send nothing extra.
+
+| Header | Value |
+|---|---|
+| `X-App-Key` | key id |
+| `X-App-Build` | app `versionCode` |
+| `X-App-Time` | unix seconds, device time plus the learned correction |
+| `X-App-Sign` | HMAC-SHA256 over `METHOD`, path and query as sent, time and build joined with LF; base64url, no padding |
+| `X-App-Device-Token` | token from the device check, when one is held |
+| `X-App-Device-Sign` | SHA256withECDSA of the same text with the attested keystore key; base64url, no padding |
+
+A refusal is `application/problem+json` with a `code` member. On `app_time` the app corrects its
+clock from the `Date` header and repeats the request once. `app_device` drops the device token.
+Every refusal other than `app_time` is final.
+
+The device check is best effort and runs in the background: the app posts an empty body to
+`challenge` (answer: `challenge`, base64url), creates an EC P-256 keystore key attested with it and
+posts `challenge` and `certificateChain` (base64 DER, leaf first) to `attest` (answer: `token`,
+`expiresAt`). The token is renewed when a fifth of its lifetime is left. A failed exchange is silent
+and waits 6 hours, or 24 hours when the server answers 404. The first requests after an install go
+without the device headers.
 
 ## Retrofit clients
 

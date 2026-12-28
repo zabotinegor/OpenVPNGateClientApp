@@ -47,7 +47,9 @@ class AndroidCiGateWorkflowTests(unittest.TestCase):
         for path in WORKFLOWS.glob("*.yml"):
             text = path.read_text(encoding="utf-8")
             if path.name.startswith("release-by-"):
-                self.assertIn("environment: media-read\n", text, path.name)
+                # The main release also needs the signing key, and a job has one environment.
+                environment = "release-signing" if path.name == "release-by-main.yml" else "media-read"
+                self.assertEqual(re.findall(r"(?m)^\s+environment: (.+)$", text), [environment], path.name)
             elif path.name == "media-validate.yml":
                 # Holds the key, so it must run trusted code only.
                 self.assertIn("pull_request_target:", text)

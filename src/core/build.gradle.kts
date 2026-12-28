@@ -1,5 +1,6 @@
 import groovy.json.JsonSlurper
 import java.net.URI
+import java.util.Base64
 
 plugins {
     alias(libs.plugins.android.library)
@@ -23,7 +24,12 @@ fun loadLocalServersConfig(): Map<String, String> {
     val file = candidates.firstOrNull { it.exists() } ?: return emptyMap()
 
     return try {
-        val allowedKeys = setOf("PRIMARY_SERVERS_URL", "FALLBACK_SERVERS_URL")
+        val allowedKeys = setOf(
+            "PRIMARY_SERVERS_URL",
+            "FALLBACK_SERVERS_URL",
+            "APP_SIGNING_KEY",
+            "APP_SIGNING_KEY_ID"
+        )
         @Suppress("UNCHECKED_CAST")
         val parsed = JsonSlurper().parse(file) as? Map<String, Any?> ?: emptyMap()
         parsed.mapNotNull { (k, v) ->
@@ -72,6 +78,34 @@ fun firstUsableServerUrl(vararg candidates: String?): String? {
             )
             true
         }
+}
+
+// Request signing is optional: without a key the build does not sign. The release workflow
+// sets appSigningRequired so that a published build cannot silently miss it. Error messages
+// never contain the key.
+fun resolveSigningValues(localConfig: Map<String, String>): Pair<String, String> {
+    fun value(name: String): String =
+        listOf(project.findProperty(name) as String?, System.getenv(name), localConfig[name])
+            .firstNotNullOfOrNull { it?.trim()?.takeIf(String::isNotEmpty) }
+            .orEmpty()
+
+    val key = value("APP_SIGNING_KEY")
+    val keyId = value("APP_SIGNING_KEY_ID")
+    val required = ((project.findProperty("appSigningRequired") as String?)
+        ?: System.getenv("APP_SIGNING_REQUIRED"))?.trim().equals("true", ignoreCase = true)
+
+    if (key.isEmpty()) {
+        require(!required) { "APP_SIGNING_KEY is required for this build but is not set." }
+        return "" to ""
+    }
+    val decoded = runCatching { Base64.getDecoder().decode(key) }.getOrNull()
+    require(decoded != null && decoded.size >= 32) {
+        "APP_SIGNING_KEY must be standard base64 of at least 32 bytes."
+    }
+    require(keyId.matches(Regex("[A-Za-z0-9._-]{1,64}"))) {
+        "APP_SIGNING_KEY_ID must be set together with APP_SIGNING_KEY (letters, digits, '.', '_', '-')."
+    }
+    return key to keyId
 }
 
 android {
@@ -126,6 +160,10 @@ android {
         buildConfigField("String", "PRIMARY_SERVERS_URL", "\"$primaryServersUrl\"")
         buildConfigField("String", "FALLBACK_SERVERS_URL", "\"$fallbackServersUrl\"")
         buildConfigField("String", "APP_RELEASE_TYPE", "\"$appReleaseType\"")
+
+        val (signingKey, signingKeyId) = resolveSigningValues(localConfig)
+        buildConfigField("String", "APP_SIGNING_KEY", "\"$signingKey\"")
+        buildConfigField("String", "APP_SIGNING_KEY_ID", "\"$signingKeyId\"")
     }
 
     buildTypes {

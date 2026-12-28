@@ -3,11 +3,18 @@
 Only GitHub Actions is in scope. No GitHub API, secrets or Android SDK are
 required: the tests read the workflow and Gradle files as text.
 """
+import base64
+import os
 from pathlib import Path
 import re
+import subprocess
+import textwrap
 import unittest
 
 REPO = Path(__file__).resolve().parents[3]
+
+# Published with the request signing contract: the bytes 0..31. Not a secret.
+PUBLIC_TEST_KEY = base64.b64encode(bytes(range(32))).decode()
 
 RELEASE_WORKFLOWS = (
     ".github/workflows/release-by-dev.yml",
@@ -153,6 +160,70 @@ class GradleCacheContractTests(unittest.TestCase):
     def test_pull_request_build_sets_cache_read_only_true_explicitly(self):
         setup = step(read(PULL_REQUEST_WORKFLOWS[1]), "Setup Gradle")
         self.assertRegex(setup, r"(?m)^\s+cache-read-only: true\s*$")
+
+
+class TestSignedReleaseApkContractTests(unittest.TestCase):
+    def test_pull_request_release_apks_use_a_throwaway_key_and_no_secret(self):
+        text = read(PULL_REQUEST_WORKFLOWS[1])
+        sign = step(text, "Sign release APKs with a throwaway key (test builds)")
+        self.assertIn("-genkeypair", sign)
+        self.assertIn("openssl rand", sign)
+        self.assertNotIn("secrets.", sign)
+        for app in ("mobile", "tv"):
+            upload = step(text, f"Upload test-signed release APK ({app})")
+            self.assertIn(f"name: apk-{app}-release-test-signed_", upload)
+            self.assertIn("retention-days: 3", upload)
+
+
+class RequestSigningContractTests(unittest.TestCase):
+    MAIN = ".github/workflows/release-by-main.yml"
+
+    def test_release_from_main_requires_the_key_from_an_environment(self):
+        text = read(self.MAIN)
+        self.assertIn("    environment: release-signing\n", text)
+        stage = step(text, "Stage Artifacts")
+        self.assertIn("APP_SIGNING_KEY: ${{ secrets.APP_SIGNING_KEY }}", stage)
+        self.assertIn("APP_SIGNING_KEY_ID: ${{ vars.APP_SIGNING_KEY_ID }}", stage)
+        self.assertIn("APP_SIGNING_REQUIRED: 'true'", stage)
+
+    def test_no_other_workflow_receives_the_release_key(self):
+        literals = {}
+        for path in sorted((REPO / ".github/workflows").glob("*.yml")):
+            text = path.read_text(encoding="utf-8")
+            if path.name == "release-by-main.yml":
+                self.assertNotIn(PUBLIC_TEST_KEY, text)
+                continue
+            with self.subTest(workflow=path.name):
+                self.assertNotIn("secrets.APP_SIGNING", text)
+                self.assertNotIn("vars.APP_SIGNING", text)
+                self.assertNotIn("release-signing", text)
+            for value in re.findall(r"(?m)^\s*APP_SIGNING_KEY(?:_ID)?:\s*(.+)$", text):
+                literals.setdefault(path.name, []).append(value)
+        self.assertEqual(literals, {"build-by-pull-request.yml": [PUBLIC_TEST_KEY, "test-1"]})
+
+    def test_only_the_release_build_step_of_the_pr_check_signs(self):
+        text = read(PULL_REQUEST_WORKFLOWS[1])
+        self.assertEqual(text.count("APP_SIGNING_KEY:"), 1)
+        build = step(text, "Build Release APKs (test build, signs requests with the public test key)")
+        self.assertIn(f"APP_SIGNING_KEY: {PUBLIC_TEST_KEY}", build)
+        self.assertNotIn("APP_SIGNING", step(text, "Build Debug APKs (mobile + tv)"))
+
+    def test_release_from_main_refuses_the_public_test_key(self):
+        text = read(self.MAIN)
+        self.assertLess(text.index("- name: Refuse the public test key"), text.index("- name: Stage Artifacts"))
+        script = textwrap.dedent(step(text, "Refuse the public test key").split("        run: |\n", 1)[1])
+
+        def accepted(key: str, key_id: str) -> bool:
+            env = {**os.environ, "APP_SIGNING_KEY": key, "APP_SIGNING_KEY_ID": key_id}
+            return subprocess.run(["bash", "-c", script], env=env, capture_output=True).returncode == 0
+
+        other = base64.b64encode(bytes(range(1, 33))).decode()
+        self.assertTrue(accepted(other, "live-1"))
+        self.assertFalse(accepted(other, "test-1"))
+        self.assertFalse(accepted(other, " test-1\n"))
+        self.assertFalse(accepted(PUBLIC_TEST_KEY, "live-1"))
+        self.assertFalse(accepted(PUBLIC_TEST_KEY + "\n", "live-1"))
+        self.assertFalse(accepted("not base64 !", "live-1"))
 
 
 if __name__ == "__main__":

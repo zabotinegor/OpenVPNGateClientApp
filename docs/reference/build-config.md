@@ -80,6 +80,26 @@ Both must be **HTTPS**, and a host of `placeholder` is rejected. The resolved va
 `BuildConfig` fields; routes are derived from the primary base at runtime by `PrimaryDomainRoutes`,
 not written out individually. See [api-endpoints.md](api-endpoints.md).
 
+## Request signing
+
+Optional. `APP_SIGNING_KEY` (standard base64 of at least 32 bytes) and `APP_SIGNING_KEY_ID` are
+resolved like the URLs: Gradle property, environment variable, `servers.local.json`. Without a key
+the build does not sign, which is the normal case for source and debug builds. A key without a usable
+id, or a malformed key, fails the build.
+
+The pull request check is the one exception: its release APKs (the test-signed artifacts) are built
+with the published test key and id `test-1`, so that signing is exercised in a minified build before
+a release. It checks the built APKs for the signing code. A server must never accept that key in
+production, and `release-by-main` fails when it is given the test key or its id.
+
+`APP_SIGNING_REQUIRED=true` (or `-PappSigningRequired=true`) fails a build that has no key. Only
+`release-by-main` sets it. That job takes the key (secret) and the id (variable) from the
+`release-signing` GitHub environment, which must be limited to the `main` branch, and builds without
+the Gradle build cache. That environment also holds a copy of the media App key; see
+[../operations/ci-github-auth.md](../operations/ci-github-auth.md). Releases made by `release-by-dev` and `release-by-tag` are not signed.
+
+The key is compiled into the APK, so it identifies a build of this app but is not a strong secret.
+
 ## Build fields
 
 | Field | Values | Effect |
@@ -87,6 +107,7 @@ not written out individually. See [api-endpoints.md](api-endpoints.md).
 | `PRIMARY_SERVERS_URL` | HTTPS base | trusted backend; all API routes derive from it |
 | `FALLBACK_SERVERS_URL` | HTTPS base | VPN Gate CSV; never trusted as an update host |
 | `APP_RELEASE_TYPE` | `release` \| `beta` | sent as `releaseType` on update-check queries |
+| `APP_SIGNING_KEY`, `APP_SIGNING_KEY_ID` | empty or set | request signing, see above |
 
 ## Gradle tasks
 
