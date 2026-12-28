@@ -135,6 +135,7 @@ abstract class SplashActivityCore : AppCompatActivity() {
     }
 
     private fun onPreloadCompleted() {
+        AppLog.i(tag, "Server preload finished. animation_completed=$isGifCompleted")
         if (isGifCompleted) {
             markReadyToNavigate()
         }
@@ -143,6 +144,7 @@ abstract class SplashActivityCore : AppCompatActivity() {
     private fun onGifCompleted() {
         if (isGifCompleted) return
         isGifCompleted = true
+        AppLog.i(tag, "Splash animation completed. preload_finished=$isServerPreloadCompleted")
         if (isServerPreloadCompleted) {
             markReadyToNavigate()
         } else {

@@ -133,9 +133,48 @@ jobs:
         run: ./gradlew --no-daemon --max-workers=2 :mobile:assembleDebug :tv:assembleDebug --stacktrace
         working-directory: ./src
 
-      - name: Build Release APKs (unsigned sanity check)
+      - name: Build Release APKs (test build, signs requests with the public test key)
+        # The published test key of the request signing contract, not a secret. A release never accepts it.
+        env:
+          APP_SIGNING_KEY: AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=
+          APP_SIGNING_KEY_ID: test-1
+          APP_SIGNING_REQUIRED: 'true'
         run: ./gradlew --no-daemon --max-workers=2 assembleReleaseApp --stacktrace
         working-directory: ./src
+
+      # A build that passes may still have lost the signing code to the shrinker: look into the APKs.
+      - name: Check request signing survived minification
+        run: |
+          set -euo pipefail
+          for app in mobile tv; do
+            apks=(src/$app/build/outputs/apk/release/*.apk)
+            dex="$RUNNER_TEMP/$app.dex"
+            unzip -p "${apks[0]}" 'classes*.dex' > "$dex"
+            for text in X-App-Key X-App-Build X-App-Time X-App-Sign X-App-Device-Token X-App-Device-Sign \
+              HmacSHA256 SHA256withECDSA test-1 AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=; do
+              grep -qaF -- "$text" "$dex" || { echo "::error::$app release APK lacks '$text'"; exit 1; }
+            done
+            echo "$app: request signing is in the minified APK"
+            rm "$dex"
+          done
+
+      # Lets the minified build be tried on a device. The key is made here, used once and never
+      # stored, so these APKs cannot update or be updated by any other build.
+      - name: Sign release APKs with a throwaway key (test builds)
+        run: |
+          set -euo pipefail
+          pass="$(openssl rand -hex 16)"
+          keytool -genkeypair -keystore "$RUNNER_TEMP/throwaway.p12" -storetype PKCS12 -storepass "$pass" \
+            -alias throwaway -keyalg RSA -keysize 2048 -validity 7 -dname "CN=throwaway test build"
+          apksigner="$(ls "$ANDROID_SDK_ROOT"/build-tools/*/apksigner | sort -V | tail -n 1)"
+          for app in mobile tv; do
+            mkdir -p "$RUNNER_TEMP/test-apks/$app"
+            for apk in src/$app/build/outputs/apk/release/*.apk; do
+              "$apksigner" sign --ks "$RUNNER_TEMP/throwaway.p12" --ks-pass "pass:$pass" \
+                --out "$RUNNER_TEMP/test-apks/$app/$(basename "$apk" -unsigned.apk)_${SHORT_SHA}_test-signed.apk" "$apk"
+            done
+          done
+          rm "$RUNNER_TEMP/throwaway.p12"
 
       - name: Rename APKs with commit SHA
         run: |
@@ -169,6 +208,22 @@ jobs:
           name: apk-tv-debug_${{ steps.build_meta.outputs.short_sha }}
           path: src/tv/build/outputs/apk/debug/*.apk
           if-no-files-found: warn
+          retention-days: 3
+
+      - name: Upload test-signed release APK (mobile)
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-mobile-release-test-signed_${{ steps.build_meta.outputs.short_sha }}
+          path: ${{ runner.temp }}/test-apks/mobile/*.apk
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Upload test-signed release APK (tv)
+        uses: actions/upload-artifact@v4
+        with:
+          name: apk-tv-release-test-signed_${{ steps.build_meta.outputs.short_sha }}
+          path: ${{ runner.temp }}/test-apks/tv/*.apk
+          if-no-files-found: error
           retention-days: 3
 
       - name: Comment PR with APK links
@@ -214,6 +269,8 @@ jobs:
               `Build artifacts for commit \`${sha}\` (${commitTitle}):`,
               `- Mobile APK: ${toLink(mobile)}`,
               `- TV APK: ${toLink(tv)}`,
+              `- Mobile release APK (test-signed): ${toLink(byName(`apk-mobile-release-test-signed_${shortSha}`))}`,
+              `- TV release APK (test-signed): ${toLink(byName(`apk-tv-release-test-signed_${shortSha}`))}`,
               `Run: https://github.com/${owner}/${repo}/actions/runs/${runId}`,
             ].join('\n');
 

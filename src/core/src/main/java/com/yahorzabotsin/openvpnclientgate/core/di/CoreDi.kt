@@ -91,7 +91,18 @@ import com.yahorzabotsin.openvpnclientgate.vpn.DefaultVpnConnectionStateProvider
 import com.yahorzabotsin.openvpnclientgate.vpn.ConnectivityUnderlyingNetworkMonitor
 import com.yahorzabotsin.openvpnclientgate.vpn.UnderlyingNetworkMonitor
 import com.yahorzabotsin.openvpnclientgate.vpn.VpnConnectionStateProvider
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
+import android.content.Context
+import androidx.core.content.pm.PackageInfoCompat
+import com.yahorzabotsin.openvpnclientgate.core.BuildConfig
+import com.yahorzabotsin.openvpnclientgate.core.PrimaryDomainRoutes
+import com.yahorzabotsin.openvpnclientgate.core.net.AppRequestSigner
+import com.yahorzabotsin.openvpnclientgate.core.net.ServerClock
+import com.yahorzabotsin.openvpnclientgate.core.net.addAppRequestSigning
+import com.yahorzabotsin.openvpnclientgate.core.net.device.AndroidKeystoreDeviceKeys
+import com.yahorzabotsin.openvpnclientgate.core.net.device.DeviceAttestation
+import com.yahorzabotsin.openvpnclientgate.core.net.device.PreferencesDeviceTokenStore
 import androidx.work.WorkManager
 import org.koin.android.ext.koin.androidContext
 import org.koin.androidx.viewmodel.dsl.viewModel
@@ -102,11 +113,43 @@ import retrofit2.converter.gson.GsonConverterFactory
 import retrofit2.converter.scalars.ScalarsConverterFactory
 import java.util.concurrent.TimeUnit
 
+/** Without a signing key in the build the client is left as it is. */
+private fun OkHttpClient.Builder.addConfiguredRequestSigning(
+    context: Context,
+    client: () -> OkHttpClient
+): OkHttpClient.Builder {
+    val signer = AppRequestSigner.create(BuildConfig.APP_SIGNING_KEY_ID, BuildConfig.APP_SIGNING_KEY)
+        ?: return this
+    val base = ApiConstants.PRIMARY_SERVERS_URL
+    val primary = base.toHttpUrlOrNull() ?: return this
+    val challengeUrl = PrimaryDomainRoutes.deviceChallengeUrl(base)?.toHttpUrlOrNull() ?: return this
+    val attestUrl = PrimaryDomainRoutes.deviceAttestUrl(base)?.toHttpUrlOrNull() ?: return this
+    val clock = ServerClock()
+    val device = DeviceAttestation(
+        challengeUrl = challengeUrl,
+        attestUrl = attestUrl,
+        client = client,
+        keys = AndroidKeystoreDeviceKeys(),
+        store = PreferencesDeviceTokenStore(context),
+        clock = clock
+    )
+    val appBuild by lazy {
+        runCatching {
+            PackageInfoCompat.getLongVersionCode(
+                context.packageManager.getPackageInfo(context.packageName, 0)
+            )
+        }.getOrDefault(0L)
+    }
+    return addAppRequestSigning(primary, signer, clock, { appBuild }, device)
+}
+
 val coreModule = module {
     single {
+        val context = androidContext()
         OkHttpClient.Builder()
             .readTimeout(30, TimeUnit.SECONDS)
             .connectTimeout(30, TimeUnit.SECONDS)
+            .addConfiguredRequestSigning(context) { get<OkHttpClient>() }
             .build()
     }
 

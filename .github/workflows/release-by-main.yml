@@ -86,12 +86,13 @@ jobs:
           fi
 
   build:
-    # The media App key exists only in this environment, limited to protected refs.
-    environment: media-read
     name: Build and Release
     needs: detect-changes
     if: needs.detect-changes.outputs.has_code_changes == 'true'
     runs-on: ubuntu-latest
+    # A job has one environment. This one holds the request signing key and its own copy of the
+    # media App key; it must be limited to the main branch.
+    environment: release-signing
     # Tags and releases of this repository only, using the built-in token. Tags it creates do not start other
     # workflows; the automated '-auto' tags are ignored by release-by-tag anyway.
     permissions:
@@ -112,6 +113,25 @@ jobs:
           fetch-tags: true
           submodules: false
           persist-credentials: false
+
+      # The pull request check signs its test builds with a published key. A release must never carry it.
+      - name: Refuse the public test key
+        shell: bash
+        env:
+          APP_SIGNING_KEY: ${{ secrets.APP_SIGNING_KEY }}
+          APP_SIGNING_KEY_ID: ${{ vars.APP_SIGNING_KEY_ID }}
+        run: |
+          set -euo pipefail
+          if [[ "$(printf '%s' "$APP_SIGNING_KEY_ID" | tr -d '[:space:]')" == "test-1" ]]; then
+            echo "::error::APP_SIGNING_KEY_ID is the id of the public test key."
+            exit 1
+          fi
+          # Compared as a digest of the key bytes, so the test key is not repeated here.
+          digest="$(printf '%s' "$APP_SIGNING_KEY" | tr -d '[:space:]' | base64 --decode | sha256sum | cut -d' ' -f1)"
+          if [[ "$digest" == "630dcd2966c4336691125448bbb25b4ff412a49c732db2c8abc1b8581bd710dd" ]]; then
+            echo "::error::APP_SIGNING_KEY is the public test key."
+            exit 1
+          fi
 
       - name: Initialize submodules
         uses: ./.github/actions/checkout-private-submodules
@@ -202,10 +222,14 @@ jobs:
 
       - name: Stage Artifacts
         shell: bash
+        env:
+          APP_SIGNING_KEY: ${{ secrets.APP_SIGNING_KEY }}
+          APP_SIGNING_KEY_ID: ${{ vars.APP_SIGNING_KEY_ID }}
+          APP_SIGNING_REQUIRED: 'true'
         run: |
           V=${{ steps.versioning.outputs.version }}
           BUILD_NUMBER=${{ steps.versioning.outputs.build_number }}
-          ./gradlew stageReleaseArtifacts \
+          ./gradlew stageReleaseArtifacts --no-build-cache \
             -PappVersionName="${{ steps.versioning.outputs.version }}" \
             -PappVersionCodeMobile="${{ steps.versioning.outputs.version_code_mobile }}" \
             -PappVersionCodeTv="${{ steps.versioning.outputs.version_code_tv }}"

@@ -14,10 +14,9 @@ import java.io.IOException
  *
  * HTTP response mapping:
  * - 202 Accepted     → [Result.success()]
- * - 429 Too Many Req → [Result.retry()]  (exponential backoff; respects server rate limit)
- * - 404 / 422        → [Result.failure()] (non-retryable; server rejected the request)
- * - Other HTTP error → [Result.retry()]   (treat unknown server errors as transient)
- * - Network error    → [Result.retry()]
+ * - 403 / 404 / 422  → [Result.failure()] (non-retryable; server rejected the request)
+ * - 429, 5xx, any other status, network error → [Result.retry()] with exponential backoff,
+ *   until [MAX_ATTEMPTS] attempts were made, then [Result.failure()]
  * - DI unavailable   → [Result.failure()] (permanent config error; retrying cannot help)
  */
 class ProbeRequestWorker(
@@ -49,26 +48,32 @@ class ProbeRequestWorker(
                 }
                 code == HTTP_TOO_MANY_REQUESTS -> {
                     AppLog.w(TAG, "Probe rate-limited: serverId=$serverId, status=$code — scheduling retry")
-                    Result.retry()
+                    retryWithinLimit(serverId)
                 }
-                code == HTTP_NOT_FOUND || code == HTTP_UNPROCESSABLE_ENTITY -> {
+                code == HTTP_FORBIDDEN || code == HTTP_NOT_FOUND || code == HTTP_UNPROCESSABLE_ENTITY -> {
                     AppLog.w(TAG, "Probe rejected permanently: serverId=$serverId, status=$code")
                     Result.failure()
                 }
                 else -> {
                     AppLog.w(TAG, "Probe received unexpected status: serverId=$serverId, status=$code — scheduling retry")
-                    Result.retry()
+                    retryWithinLimit(serverId)
                 }
             }
         } catch (e: IOException) {
             AppLog.w(TAG, "Probe network error: serverId=$serverId — scheduling retry", e)
-            Result.retry()
+            retryWithinLimit(serverId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             AppLog.w(TAG, "Probe unexpected error: serverId=$serverId — scheduling retry", e)
-            Result.retry()
+            retryWithinLimit(serverId)
         }
+    }
+
+    private fun retryWithinLimit(serverId: Int): Result {
+        if (runAttemptCount + 1 < MAX_ATTEMPTS) return Result.retry()
+        AppLog.w(TAG, "Probe given up after $MAX_ATTEMPTS attempts: serverId=$serverId")
+        return Result.failure()
     }
 
     companion object {
@@ -76,9 +81,11 @@ class ProbeRequestWorker(
 
         const val KEY_SERVER_ID = "probe_server_id"
         const val INVALID_SERVER_ID = -1
+        const val MAX_ATTEMPTS = 5
 
         private const val HTTP_ACCEPTED = 202
         private const val HTTP_TOO_MANY_REQUESTS = 429
+        private const val HTTP_FORBIDDEN = 403
         private const val HTTP_NOT_FOUND = 404
         private const val HTTP_UNPROCESSABLE_ENTITY = 422
     }
