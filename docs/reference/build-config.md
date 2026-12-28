@@ -90,7 +90,8 @@ without a usable id, or a malformed key, fails the build.
 `APP_SIGNING_REQUIRED=true` (or `-PappSigningRequired=true`) fails a build that has no key. Only
 `release-by-main` sets it. That job takes the key (secret) and the id (variable) from the
 `release-signing` GitHub environment, which must be limited to the `main` branch, and builds without
-the Gradle build cache. Releases made by `release-by-dev` and `release-by-tag` are not signed.
+the Gradle build cache. That environment also holds a copy of the media App key; see
+[../operations/ci-github-auth.md](../operations/ci-github-auth.md). Releases made by `release-by-dev` and `release-by-tag` are not signed.
 
 The key is compiled into the APK, so it identifies a build of this app but is not a strong secret.
 
