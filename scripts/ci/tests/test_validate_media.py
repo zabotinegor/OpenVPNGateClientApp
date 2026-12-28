@@ -55,7 +55,8 @@ class ValidateMediaTests(unittest.TestCase):
     def test_placeholder_splash_is_a_one_shot_animation(self):
         data = placeholder_media.GIF
         control = b"\x21\xf9\x04\x00\x0a\x00"  # graphic control with a nonzero delay
-        self.assertEqual(data.count(control), 2)
+        # With two frames the only completion report falls before the app listens, and the splash never ends.
+        self.assertGreaterEqual(data.count(control), 10)
         self.assertNotIn(b"NETSCAPE", data)
 
 
