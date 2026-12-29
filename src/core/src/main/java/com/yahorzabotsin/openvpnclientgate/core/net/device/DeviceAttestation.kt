@@ -1,5 +1,6 @@
 package com.yahorzabotsin.openvpnclientgate.core.net.device
 
+import android.os.Looper
 import com.google.gson.JsonArray
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
@@ -20,15 +21,16 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import okio.ByteString.Companion.decodeBase64
 import okio.ByteString.Companion.toByteString
 import java.time.OffsetDateTime
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The device check: a key in the Android keystore is attested to the server, which answers with a
  * token. Later requests are additionally signed with that key.
  *
- * All exchange work runs in the background and every failure is silent: requests go on without the
- * device headers, and the next exchange waits for a long pause.
+ * The exchange runs in the background and every failure is silent: requests go on without the
+ * device headers, and the next exchange waits for a long pause. Only a request that the server
+ * refused for the lack of a token waits for the exchange, and not for long.
  *
  * @param client supplies the shared client; it is a supplier because that client uses this class.
  */
@@ -39,12 +41,20 @@ class DeviceAttestation(
     private val keys: DeviceKeys,
     private val store: DeviceTokenStore,
     private val clock: ServerClock,
-    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
-    private val deviceTimeMs: () -> Long = System::currentTimeMillis
+    // Its own thread allowance: request threads of the IO dispatcher may all be waiting for it.
+    private val scope: CoroutineScope =
+        CoroutineScope(SupervisorJob() + Dispatchers.IO.limitedParallelism(1)),
+    private val deviceTimeMs: () -> Long = System::currentTimeMillis,
+    private val renewWaitMs: Long = RENEW_WAIT_MS,
+    private val isMainThread: () -> Boolean = {
+        Looper.myLooper().let { it != null && it == Looper.getMainLooper() }
+    }
 ) : DeviceCredentialProvider {
 
     private val lock = Any()
-    private val busy = AtomicBoolean(false)
+
+    /** Open while a refresh runs; guarded by [lock]. */
+    private var running: CountDownLatch? = null
 
     @Volatile
     private var loaded = false
@@ -54,14 +64,16 @@ class DeviceAttestation(
 
     override fun proofFor(url: HttpUrl, text: ByteArray): DeviceProof? {
         // The exchange itself carries no device headers and must not start another exchange.
-        if (url.encodedPath == challengeUrl.encodedPath || url.encodedPath == attestUrl.encodedPath) {
-            return null
-        }
+        if (isExchange(url)) return null
         val token = current
         if (!loaded || token == null || clock.nowMs() >= renewAtMs(token)) refreshInBackground()
         if (token == null || clock.nowMs() >= token.expiresAtMs) return null
         return try {
-            DeviceProof(token.token, AppRequestSigner.base64Url(keys.sign(token.keyAlias, text)))
+            DeviceProof(
+                token = token.token,
+                signature = AppRequestSigner.base64Url(keys.sign(token.keyAlias, text)),
+                expiresAtMs = token.expiresAtMs
+            )
         } catch (e: Throwable) {
             // Throwable for the same reason as in refreshInBackground: this runs on a request thread.
             AppLog.w(TAG, "Device key is not usable (${e.javaClass.simpleName})")
@@ -72,8 +84,36 @@ class DeviceAttestation(
         }
     }
 
-    override fun onRefused(token: String) {
-        if (forget(token)) pause(FAILURE_PAUSE_MS)
+    override fun onRefused(url: HttpUrl, sent: DeviceProof?, canRepeat: Boolean): Boolean {
+        // A refused exchange request must not wait for the exchange it belongs to.
+        if (isExchange(url)) return false
+        if (sent != null && clock.nowMs() < sent.expiresAtMs) {
+            if (forget(sent.token)) pause(FAILURE_PAUSE_MS)
+            return false
+        }
+        return canRepeat && renewNow()
+    }
+
+    private fun isExchange(url: HttpUrl) =
+        url.encodedPath == challengeUrl.encodedPath || url.encodedPath == attestUrl.encodedPath
+
+    /** Waits for the one running refresh. True when a token that has not expired is then held. */
+    private fun renewNow(): Boolean {
+        if (isMainThread()) return false
+        if (hasValidToken()) return true
+        val done = refreshInBackground()
+        try {
+            if (!done.await(renewWaitMs, TimeUnit.MILLISECONDS)) return false
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            return false
+        }
+        return hasValidToken()
+    }
+
+    private fun hasValidToken(): Boolean {
+        val token = current ?: return false
+        return clock.nowMs() < token.expiresAtMs
     }
 
     private fun renewAtMs(token: DeviceToken): Long {
@@ -100,8 +140,12 @@ class DeviceAttestation(
         synchronized(lock) { current = stored }
     }
 
-    private fun refreshInBackground() {
-        if (!busy.compareAndSet(false, true)) return
+    /** Starts a refresh unless one runs already; the result opens when that refresh ends. */
+    private fun refreshInBackground(): CountDownLatch {
+        val done = synchronized(lock) {
+            running?.let { return it }
+            CountDownLatch(1).also { running = it }
+        }
         scope.launch {
             try {
                 refresh()
@@ -110,9 +154,11 @@ class DeviceAttestation(
                 AppLog.d(TAG, "Device check not completed (${e.javaClass.simpleName})")
                 pause(FAILURE_PAUSE_MS)
             } finally {
-                busy.set(false)
+                synchronized(lock) { running = null }
+                done.countDown()
             }
         }
+        return done
     }
 
     private fun refresh() {
@@ -199,6 +245,8 @@ class DeviceAttestation(
         private const val ALIAS_B = "app_device_key_b"
         private const val MAX_ANSWER_BYTES = 64L * 1024
 
+        /** The longest a refused request waits for the exchange. */
+        val RENEW_WAIT_MS = TimeUnit.SECONDS.toMillis(10)
         val MIN_EXCHANGE_INTERVAL_MS = TimeUnit.MINUTES.toMillis(5)
         val FAILURE_PAUSE_MS = TimeUnit.HOURS.toMillis(6)
         val UNKNOWN_ROUTE_PAUSE_MS = TimeUnit.HOURS.toMillis(24)

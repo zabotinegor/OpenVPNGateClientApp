@@ -5,9 +5,11 @@ import com.yahorzabotsin.openvpnclientgate.core.net.device.DeviceProof
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
+import okio.BufferedSink
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -23,10 +25,14 @@ class RequestSigningClientTest {
     private val signer = AppRequestSigner.create(AppRequestSignerTest.TEST_KEY_ID, AppRequestSignerTest.TEST_KEY)!!
     private val refusedTokens = mutableListOf<String>()
     private var proof: DeviceProof? = null
+    private var repeatAfterDeviceRefusal = false
+    private val consulted = mutableListOf<Boolean>()
     private val device = object : DeviceCredentialProvider {
         override fun proofFor(url: HttpUrl, text: ByteArray): DeviceProof? = proof
-        override fun onRefused(token: String) {
-            refusedTokens += token
+        override fun onRefused(url: HttpUrl, sent: DeviceProof?, canRepeat: Boolean): Boolean {
+            sent?.let { refusedTokens += it.token }
+            consulted += canRepeat
+            return canRepeat && repeatAfterDeviceRefusal
         }
     }
 
@@ -160,6 +166,54 @@ class RequestSigningClientTest {
 
         assertEquals(1, other.requestCount)
         assertEquals(deviceTimeMs, clock.nowMs())
+    }
+
+    @Test
+    fun `clock and device refusals together cause at most two attempts`() {
+        repeatAfterDeviceRefusal = true
+        val time = problem("app_time", date = "Thu, 01 Jan 2026 01:00:00 GMT")
+        for ((first, second) in listOf(time to problem("app_device"), problem("app_device") to time)) {
+            val before = primary.requestCount
+            primary.enqueue(first)
+            primary.enqueue(second)
+
+            assertEquals(403, get(primary.url("/a")).code)
+            assertEquals(before + 2, primary.requestCount)
+        }
+    }
+
+    @Test
+    fun `a body that can be sent only once is not repeated`() {
+        repeatAfterDeviceRefusal = true
+        val once = object : RequestBody() {
+            override fun contentType() = null
+            override fun isOneShot() = true
+            override fun writeTo(sink: BufferedSink) {
+                sink.writeUtf8("x")
+            }
+        }
+        for (code in listOf("app_time", "app_device")) {
+            primary.enqueue(problem(code, date = "Thu, 01 Jan 2026 01:00:00 GMT"))
+            client().newCall(Request.Builder().url(primary.url("/a")).post(once).build())
+                .execute().close()
+        }
+
+        assertEquals(2, primary.requestCount)
+        assertEquals(listOf(false), consulted)
+    }
+
+    @Test
+    fun `device refusal of another host, also after a redirect, is ignored`() {
+        repeatAfterDeviceRefusal = true
+        other.enqueue(problem("app_device"))
+        get(other.url("/a")).close()
+        primary.enqueue(MockResponse().setResponseCode(302).setHeader("Location", other.url("/b")))
+        other.enqueue(problem("app_device"))
+        get(primary.url("/a")).close()
+
+        assertEquals(1, primary.requestCount)
+        assertEquals(2, other.requestCount)
+        assertEquals(emptyList<Boolean>(), consulted)
     }
 
     @Test

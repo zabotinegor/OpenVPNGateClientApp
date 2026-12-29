@@ -55,8 +55,21 @@ a key send nothing extra.
 | `X-App-Device-Sign` | SHA256withECDSA of the same text with the attested keystore key; base64url, no padding |
 
 A refusal is `application/problem+json` with a `code` member. On `app_time` the app corrects its
-clock from the `Date` header and repeats the request once. `app_device` drops the device token.
-Every refusal other than `app_time` is final.
+clock from the `Date` header and repeats the request.
+
+On `app_device`:
+
+- the request carried a token that has not expired: the token is dropped, the next exchange waits
+  six hours, the refusal goes to the caller;
+- it carried no token, or an expired one: the request waits up to 10 seconds for one token exchange
+  shared by all refused callers and, when a token is then held, is signed anew and sent again. When
+  the exchange fails, takes longer or is paused, the refusal goes to the caller. The main thread
+  never waits, and the exchange requests themselves never do.
+
+A request is repeated at most once, also when `app_time` and `app_device` follow each other, so one
+call makes at most two attempts (the shared exchange adds its own two requests). A request whose
+body can be sent only once is not repeated. Refusals of another host, also after a redirect to it,
+are ignored. Every other refusal is final.
 
 The device check is best effort and runs in the background: the app posts an empty body to
 `challenge` (answer: `challenge`, base64url), creates an EC P-256 keystore key attested with it and
