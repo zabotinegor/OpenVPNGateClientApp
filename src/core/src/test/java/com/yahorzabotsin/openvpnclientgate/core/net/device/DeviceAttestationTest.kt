@@ -8,6 +8,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -82,8 +83,12 @@ class DeviceAttestationTest {
         store = store,
         clock = ServerClock { nowMs },
         scope = CoroutineScope(Dispatchers.Unconfined),
-        deviceTimeMs = { nowMs }
+        deviceTimeMs = { nowMs },
+        isMainThread = { false }
     )
+
+    private fun DeviceAttestation.refused(sent: DeviceProof?, canRepeat: Boolean = true) =
+        onRefused(server.url("/api/v2/servers"), sent, canRepeat)
 
     private fun DeviceAttestation.proof() = proofFor(server.url("/api/v2/servers"), byteArrayOf(0))
 
@@ -258,10 +263,11 @@ class DeviceAttestationTest {
         attestation.proof()
         assertNotNull(attestation.proof())
 
-        attestation.onRefused("an earlier token")
+        assertFalse(attestation.refused(DeviceProof("an earlier token", "s")))
         assertNotNull(attestation.proof())
 
-        attestation.onRefused("old")
+        assertFalse(attestation.refused(attestation.proof()))
+        assertFalse(attestation.refused(null))
 
         assertNull(attestation.proof())
         assertNull(store.token)
@@ -289,6 +295,69 @@ class DeviceAttestationTest {
         attestation.proof()
 
         assertEquals("t1", attestation.proof()!!.token)
+    }
+
+    @Test
+    fun `refusal of a request without a token runs the exchange before it returns`() {
+        val attestation = attestation()
+        enqueueExchange("t1", "2026-01-02T00:00:00Z")
+
+        assertTrue(attestation.refused(null))
+
+        assertEquals("t1", attestation.proof()!!.token)
+        assertEquals(2, server.requestCount)
+    }
+
+    @Test
+    fun `refusal of an expired token renews it without the long pause`() {
+        enqueueExchange("t1", "2026-01-02T00:00:00Z")
+        val attestation = attestation()
+        attestation.proof()
+        val sent = attestation.proof()!!
+
+        nowMs += 25 * HOUR
+        enqueueExchange("t2", "2026-01-04T00:00:00Z")
+
+        assertTrue(attestation.refused(sent))
+        assertEquals("t2", attestation.proof()!!.token)
+        assertEquals(4, server.requestCount)
+    }
+
+    @Test
+    fun `no repeat when the exchange fails or is paused`() {
+        val attestation = attestation()
+        server.enqueue(MockResponse().setResponseCode(503))
+
+        assertFalse(attestation.refused(null))
+        assertFalse(attestation.refused(null))
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test
+    fun `a request that cannot be repeated and an exchange route start nothing`() {
+        val attestation = attestation()
+
+        assertFalse(attestation.refused(null, canRepeat = false))
+        assertFalse(attestation.onRefused(server.url("/api/v1/app-device/attest"), null, true))
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun `the main thread never waits`() {
+        keep("old")
+        val onMain = DeviceAttestation(
+            challengeUrl = server.url("/api/v1/app-device/challenge"),
+            attestUrl = server.url("/api/v1/app-device/attest"),
+            client = { OkHttpClient() },
+            keys = keys,
+            store = store,
+            clock = ServerClock { nowMs },
+            scope = CoroutineScope(Dispatchers.Unconfined),
+            deviceTimeMs = { nowMs }
+        )
+
+        assertFalse(onMain.refused(null))
+        assertEquals(0, server.requestCount)
     }
 
     private companion object {
