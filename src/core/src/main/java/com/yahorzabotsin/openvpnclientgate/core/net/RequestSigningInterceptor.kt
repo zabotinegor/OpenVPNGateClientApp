@@ -23,6 +23,8 @@ class RequestSigningInterceptor(
     override fun intercept(chain: Interceptor.Chain): Response {
         val original = chain.request()
         val request = original.newBuilder().apply { HEADERS.forEach { removeHeader(it) } }
+        // Holds the proof of the last hop only, so an earlier attempt or redirect leaves none.
+        original.tag(SentDeviceProof::class.java)?.value = null
         if (original.url.hasSameOrigin(primary)) sign(original, request)
         return chain.proceed(request.build())
     }
@@ -38,7 +40,7 @@ class RequestSigningInterceptor(
             .header(HEADER_SIGN, signer.sign(text))
 
         val proof = device?.proofFor(original.url, text) ?: return
-        original.tag(SentDeviceToken::class.java)?.value = proof.token
+        original.tag(SentDeviceProof::class.java)?.value = proof
         request.header(HEADER_DEVICE_TOKEN, proof.token)
             .header(HEADER_DEVICE_SIGN, proof.signature)
     }
