@@ -205,9 +205,9 @@ SseServerEventsClient: SSE connection opened (HTTP 200)
 
 Immediately after the `connection opened` line you should also see server-sync activity
 (`syncCountries`, `fetchAllPages`, or similar `ServersV2SyncCoordinator` tags). This is the
-`onOpen` sync trigger added in SUB-03: every successful SSE connection open fires
-`syncCoordinator.sync(forceRefresh=true, cacheOnly=false)` so the server list is always fresh
-on reconnect, not only when the backend sends a push event.
+`onOpen` sync trigger added in SUB-03: every successful SSE connection open runs a sync, forced
+only now and then (see the Trigger Matrix in [server-sync.md](../features/server-sync.md#trigger-matrix)),
+so an unforced one may read stored lists without a request.
 
 **Step 3 — Verify foreground / background lifecycle**
 
@@ -237,8 +237,8 @@ SUB-04). This means `ServersV2SyncCoordinator` / `fetchAllPages` log lines appea
 burst of events, they collapse into a single sync call after the debounce window closes.
 
 Note: if the app just reconnected (e.g., foreground return), the `onOpen` sync (Step 2 above)
-fires first (no debounce — direct call). The `servers-changed` path is a second, independent
-trigger. Both call `syncCoordinator.sync(forceRefresh=true, cacheOnly=false)`.
+runs independently (no debounce; a reconnect waits up to 10 s). The `servers-changed` path is a
+second trigger: it also waits up to 10 s after the debounce, then forces the sync.
 
 **Diagnosing backoff**
 
@@ -246,11 +246,12 @@ If the SSE endpoint is unreachable the client retries with exponential backoff:
 
 ```
 SseServerEventsClient: SSE connection failure (HTTP -1): ...
-SseServerEventsClient: SSE reconnect in 5000ms (attempt=1)
-SseServerEventsClient: SSE reconnect in 10000ms (attempt=2)
+SseServerEventsClient: SSE reconnect in 3712ms (attempt=1)
+SseServerEventsClient: SSE reconnect in 8140ms (attempt=2)
 ```
 
-Delay starts at 5 s and doubles per attempt, capping at 5 min. This is expected when the
+The base delay starts at 5 s and doubles per attempt, capping at 5 min; each wait is jittered
+between half of it and all of it, and is longer when the server asked to wait. This is expected when the
 device is offline or the backend endpoint is down.
 
 **Backoff reset — stability-threshold guard**
@@ -436,7 +437,7 @@ churn cannot be relied on in-session.
    `connecting url=http://127.0.0.1:18081/...`, countries/servers fetched from the mock)
    before asserting anything.
 6. Drive content changes by editing the served JSON; trigger an immediate re-sync via HOME +
-   reopen (SSE `onOpen` fires a `forceRefresh` sync on every foreground return).
+   reopen (SSE `onOpen` forces a refresh at most once per 5 min; restart the app to force one sooner).
 7. Cleanup (mandatory): revert both local patches (`git checkout` / delete the overlay; verify
    `git status` is clean of QA patches), stop the mock, `adb reverse --remove tcp:18081`,
    reinstall the canonical APK, and verify the installed `base.apk` md5 equals the canonical

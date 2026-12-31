@@ -906,7 +906,7 @@ class SseServerEventsClientTest {
             // the reconnect loop can send this next request. The assertion right after is then
             // checking genuinely post-close state, not a race against when it arrives.
             // reconnectAttempt was NOT reset (unstable close), so this third attempt carries a
-            // real backoffDelayMs(2) = 10 s delay before it is even sent — allow a generous
+            // real jittered second backoff step (5 to 10 s) before it is even sent — allow a generous
             // margin above that for dispatch/contention, not a tight one.
             val thirdRequest = server.takeRequest(20, TimeUnit.SECONDS)
             assertNotNull(

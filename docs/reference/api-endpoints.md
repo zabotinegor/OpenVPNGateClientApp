@@ -11,7 +11,7 @@ what matters is what the client actually uses.
 | `GET /api/v2/servers?locale&countryCode&isActive&skip&take` | `servers/ServersV2Api.kt` — page size 50 |
 | `POST /api/v2/servers/{id}/probe` | `servers/probe/ProbeApi.kt` |
 | `GET /api/v1/servers/events` (SSE) | `servers/sse/SseServerEventsClient.kt` via `PrimaryDomainRoutes.sseServersEventsUrl` |
-| `GET /api/v2/versions/check-update`, then `GET /api/v1/versions/check-update` | `updates/UpdateCheckRepository.kt` via `ApiConstants.primaryUpdateCheckUrls` — **v2 first, v1 as fallback** |
+| `GET /api/v2/versions/check-update`, then `GET /api/v1/versions/check-update` | `updates/UpdateCheckRepository.kt` via `ApiConstants.primaryUpdateCheckUrls` — **v2 first, v1 as fallback** (not after a 429 or 503) |
 | `GET /api/v1/versions/number/{versionName}/build/{buildNumber}?locale=` | `versions/VersionReleaseRepository.kt` |
 | `GET {FALLBACK_SERVERS_URL}` (VPN Gate CSV) | `servers/ServerRepository.kt` |
 | `POST /api/v1/app-device/challenge`, `POST /api/v1/app-device/attest` | `net/device/DeviceAttestation.kt` — only in builds with a signing key |

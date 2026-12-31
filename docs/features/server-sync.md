@@ -39,7 +39,7 @@ Use `ServerSelectionSyncCoordinator` as the single synchronization entrypoint:
 The coordinator owns this flow:
 1. Optional cache reset (`clearCacheBeforeRefresh=true`)
 2. Source-aware fetch via `ServersV2SyncCoordinator` for `DEFAULT_V2` or `ServerRepository.getServers(...)` for CSV-backed sources
-3. When `DEFAULT_V2` primary fetch fails, fall back **directly** to `FALLBACK_SERVERS_URL` (VPN Gate CSV) — there is no intermediate legacy-CSV step
+3. When `DEFAULT_V2` primary fetch fails, fall back **directly** to `FALLBACK_SERVERS_URL` (VPN Gate CSV) — there is no intermediate legacy-CSV step (exception: [Waiting When the Server Asks](#waiting-when-the-server-asks))
 4. Post-refresh selected-country alignment via `SelectedCountryServerSync.syncAfterRefresh(...)` for CSV-backed data
 
 ## Trigger Matrix
@@ -49,15 +49,15 @@ The coordinator owns this flow:
 | Main foreground entry (`onStart`) | `src/core/src/main/java/com/yahorzabotsin/openvpnclientgate/core/ui/main/MainActivityCore.kt` -> `MainViewModel` | `forceRefresh=false`, debounced, `cacheOnly=feature-flag dependent` |
 | Main initial selection load | `src/core/src/main/java/com/yahorzabotsin/openvpnclientgate/core/ui/main/MainViewModel.kt` | Pre-sync before `MainSelectionInteractor.loadInitialSelection(...)`. After the load completes, `updateSelectedServer(...)` is **skipped** when `pendingUserSelectionOverride=true` (user explicitly selected a server while the coroutine was in-flight). Both `loadInitialSelection()` and `syncServersForForegroundIfDue()` carry this double-guard to prevent any async startup path from clobbering an in-flight user selection. `isBackgroundRefresh=true` is also set on the sync call inside `loadInitialSelection()` to signal that this is a non-user-initiated refresh path. |
 | Periodic background refresh | `src/core/src/main/java/com/yahorzabotsin/openvpnclientgate/core/servers/refresh/ServerRefreshWorker.kt` | `forceRefresh=true`, `cacheOnly=false`, `clearCacheBeforeRefresh=false` |
-| SSE connection open (`onOpen`) | `src/core/src/main/java/com/yahorzabotsin/openvpnclientgate/core/servers/sse/SseServerEventsClient.kt` | `forceRefresh=true` at most once per 5 min (1 min after a forced one that threw or was cancelled), otherwise `false`; `cacheOnly=false`, `clearCacheBeforeRefresh=false`. A reconnect waits up to 10 s first. Fires immediately on every successful SSE connection open — covers foreground returns, network reconnects, and initial launch. Added in SUB-03 (SSE reconnect correctness). |
+| SSE connection open (`onOpen`) | `src/core/src/main/java/com/yahorzabotsin/openvpnclientgate/core/servers/sse/SseServerEventsClient.kt` | `forceRefresh=true` at most once per 5 min (1 min after a forced one that threw or was cancelled), otherwise `false`; `cacheOnly=false`, `clearCacheBeforeRefresh=false`. Runs on every successful SSE connection open: at once for the first one after a start, after a random wait of up to 10 s for a reconnect. It covers foreground returns, network reconnects, and initial launch. Added in SUB-03 (SSE reconnect correctness). |
 | SSE server-changed push event | `src/core/src/main/java/com/yahorzabotsin/openvpnclientgate/core/servers/sse/SseServerEventsClient.kt` | `forceRefresh=true`, `cacheOnly=false`, `clearCacheBeforeRefresh=false`, after a random wait of up to 10 s. Fires when the backend pushes a `servers-changed` SSE event. Events are routed through a `MutableSharedFlow` with `debounce(500 ms)` so a burst of N rapid events collapses into a single sync call (added in SUB-04). Independent of the `onOpen` sync; both may fire in rapid succession on reconnect followed by an immediate push. |
 | Background UI update (via signal) | `src/core/src/main/java/com/yahorzabotsin/openvpnclientgate/core/ui/main/MainViewModel.kt` init + `onStoreVersionChanged()` | Cache-only load after `SelectedCountryVersionSignal.version` bump; no network sync |
-| Server source switch in settings | `src/core/src/main/java/com/yahorzabotsin/openvpnclientgate/core/ui/settings/SettingsViewModel.kt` | `forceRefresh=true`, `clearCacheBeforeRefresh=true` |
+| Server source switch in settings | `src/core/src/main/java/com/yahorzabotsin/openvpnclientgate/core/ui/settings/SettingsViewModel.kt` | `forceRefresh=true`, `clearCacheBeforeRefresh=false` |
 
 ## Decision Conditions
 - `cacheOnly` uses `ServerRefreshFeatureFlags.shouldUseCacheOnlyWhenVpnConnected(...)`.
 - `forceRefresh` bypasses fresh-cache short-circuit in repository fetch logic.
-- `clearCacheBeforeRefresh` is used for server-source transitions to avoid stale cross-source reuse.
+- `clearCacheBeforeRefresh=true` resets the caches before the fetch; the server-source switch in settings does not set it.
 - Main foreground sync is debounced in `MainViewModel` to avoid duplicate work around lifecycle transitions.
 
 ## Connect-time configData Freshness
@@ -81,7 +81,7 @@ The coordinator owns this flow:
 At splash, `ServersV2SyncCoordinator` pre-fetches the country list only. Per-country server lists are fetched lazily when the user selects a country in the main screen.
 
 ### Trusted Fallback Chain
-When a shared sync entrypoint runs under `DEFAULT_V2`, the app tries the primary v2 routes first. If that fetch fails, the coordinator falls back directly to `FALLBACK_SERVERS_URL` (VPN Gate CSV). Successful fallback persists `VPNGATE` as the working source, reusing the existing persisted-source behavior for CSV flows.
+When a shared sync entrypoint runs under `DEFAULT_V2`, the app tries the primary v2 routes first. If that fetch fails, the coordinator falls back directly to `FALLBACK_SERVERS_URL` (VPN Gate CSV). Successful fallback persists `VPNGATE` as the working source, reusing the existing persisted-source behavior for CSV flows. A 429 with stored lists does not fall back: see [Waiting When the Server Asks](#waiting-when-the-server-asks).
 
 ### Components
 - `ServersV2Api` → `ServersV2Repository` → `ServersV2SyncCoordinator`
@@ -146,6 +146,8 @@ Stale persisted values from removed sources (`"DEFAULT"`, `"LEGACY"`, `"CUSTOM"`
 - The v2 list routes are cached with their `ETag` (20 MB in the cache directory). Every call still
   asks the server with `If-None-Match`; a 304 uses the stored answer.
 - A probe attempt that falls inside a wait counts as one of its five attempts.
+- Known limit: a forced refresh after a stream opens counts as done when it silently falls back to a
+  stored list, so the next connection does not force it again for 5 min.
 
 ## Hardprobe Trigger Points
 
