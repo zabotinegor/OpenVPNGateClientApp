@@ -5,6 +5,7 @@ import com.yahorzabotsin.openvpnclientgate.core.logging.AppLog
 import com.yahorzabotsin.openvpnclientgate.core.settings.ServerSource
 import com.yahorzabotsin.openvpnclientgate.core.settings.UserSettingsStore
 import kotlinx.coroutines.CancellationException
+import retrofit2.HttpException
 
 interface ServerSelectionSyncCoordinator {
     suspend fun sync(
@@ -23,6 +24,9 @@ interface ServerSelectionSyncCoordinator {
         cacheOnly: Boolean = false
     )
 }
+
+private fun Throwable.isLoadRefusal(): Boolean =
+    generateSequence(this) { it.cause }.any { it is HttpException && it.code() == 429 }
 
 class DefaultServerSelectionSyncCoordinator(
     private val appContext: Context,
@@ -67,6 +71,11 @@ class DefaultServerSelectionSyncCoordinator(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                // A refusal for load is no reason to leave the server while its lists are stored.
+                if (e.isLoadRefusal() && serversV2SyncCoordinator.hasStoredList(appContext)) {
+                    AppLog.w(tag, "DEFAULT_V2 sync refused for load; keeping the stored lists", e)
+                    return emptyList()
+                }
                 AppLog.w(tag, "DEFAULT_V2 sync failed; falling back directly to VPN Gate", e)
 
                 if (clearCacheBeforeRefresh) {

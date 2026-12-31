@@ -84,7 +84,12 @@ Two, wired in `core/di/CoreDi.kt`:
 
 - unnamed — dummy base `https://openvpnclientgate.local/` with `ScalarsConverterFactory`, used only
   for `@Url`-driven APIs
-- `named("v2")` — `ApiConstants.primaryRetrofitBaseUrl()` with `GsonConverterFactory`
+- `named("v2")` — `ApiConstants.primaryRetrofitBaseUrl()` with `GsonConverterFactory`, and an HTTP cache
+  for the `ETag` of the list routes (`Cache-Control: max-age=0` on each call, so every call asks the
+  server)
+
+On 429 and 503 every route of the primary server waits as asked: see
+[Waiting When the Server Asks](../features/server-sync.md#waiting-when-the-server-asks).
 
 ## SSE has no fallback host
 

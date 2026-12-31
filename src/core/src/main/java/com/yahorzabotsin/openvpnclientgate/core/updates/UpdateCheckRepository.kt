@@ -14,6 +14,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.ResponseBody
 import org.json.JSONObject
+import retrofit2.HttpException
 import retrofit2.http.GET
 import retrofit2.http.Url
 import java.security.MessageDigest
@@ -97,6 +98,10 @@ class DefaultUpdateCheckRepository(
             }.onFailure { error ->
                 if (error is CancellationException) throw error
                 AppLog.w(tag, "Failed to check updates from $safeUrlForLogs", error)
+                // The server asked to wait: the older route is not tried at once.
+                if (error is HttpException && (error.code() == 429 || error.code() == 503)) {
+                    return@withContext null
+                }
             }
         }
 

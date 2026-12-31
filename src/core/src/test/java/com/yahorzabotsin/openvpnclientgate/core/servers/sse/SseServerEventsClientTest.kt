@@ -586,11 +586,14 @@ class SseServerEventsClientTest {
             ) = Unit
         }
 
+        val waits = java.util.concurrent.LinkedBlockingQueue<Long>()
         val client = SseServerEventsClient(
             okHttpClient = okHttpClient,
             syncCoordinator = fakeCoordinator,
             sseUrlsProvider = { listOf(url) },
-            stableConnectionResetDelayMs = 50L // short threshold for testing
+            stableConnectionResetDelayMs = 50L, // short threshold for testing
+            random = { 0.0 },
+            sleep = { ms -> waits.add(ms) }
         )
 
         try {
@@ -599,16 +602,13 @@ class SseServerEventsClientTest {
             val firstRequest = server.takeRequest(3, TimeUnit.SECONDS)
             assertNotNull("First connection should have been made", firstRequest)
 
-            // After the throttled body completes (~120 ms), onClosed fires: elapsed ≥ 50 ms
-            // → counter reset to 0 → reconnect loop issues attempt=0 with NO backoff delay.
-            // The second request should therefore arrive well within 2 s. If the counter was
-            // NOT reset (stayed at 1), the backoff would be 5 000 ms and the assertion fails.
-            val secondRequest = server.takeRequest(2, TimeUnit.SECONDS)
-            assertNotNull(
-                "Second reconnect must be immediate (< 2 s) after a stable connection, " +
-                    "confirming backoff counter was reset to 0 on close",
-                secondRequest
+            // After the throttled body completes, the counter is reset to 0, so the wait before
+            // the next connection is the initial one again, and there is one: never none.
+            assertEquals(
+                SseServerEventsClient.INITIAL_BACKOFF_MS / 2,
+                waits.poll(3, TimeUnit.SECONDS)
             )
+            assertNotNull(server.takeRequest(3, TimeUnit.SECONDS))
         } finally {
             client.stop()
             server.shutdown()
@@ -707,6 +707,7 @@ class SseServerEventsClientTest {
         val okHttpClient = OkHttpClient.Builder().readTimeout(5, TimeUnit.SECONDS).build()
 
         val client = SseServerEventsClient(
+            random = { 0.0 },
             okHttpClient = okHttpClient,
             syncCoordinator = fakeCoordinator,
             sseUrlsProvider = { listOf(url) },
@@ -765,6 +766,7 @@ class SseServerEventsClientTest {
         val okHttpClient = OkHttpClient.Builder().readTimeout(5, TimeUnit.SECONDS).build()
 
         val client = SseServerEventsClient(
+            random = { 0.0 },
             okHttpClient = okHttpClient,
             syncCoordinator = fakeCoordinator,
             sseUrlsProvider = { listOf(url) },

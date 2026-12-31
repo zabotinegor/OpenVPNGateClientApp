@@ -23,6 +23,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
+import retrofit2.HttpException
+import retrofit2.Response
 import java.util.Locale
 
 @RunWith(RobolectricTestRunner::class)
@@ -258,6 +260,22 @@ class UpdateCheckRepositoryTest {
         assertNotNull(result)
         assertEquals(true, api.requestedUrls.any { it.contains("/api/v2/versions/check-update") })
         assertEquals(true, api.requestedUrls.any { it.contains("/api/v1/versions/check-update") })
+    }
+
+    @Test
+    fun `checkForUpdate does not try the older route when told to wait`() = runTest {
+        for (status in listOf(429, 503)) {
+            val asked = mutableListOf<String>()
+            val api = object : UpdateCheckApi {
+                override suspend fun checkUpdate(url: String): ResponseBody {
+                    asked += url
+                    throw HttpException(Response.error<ResponseBody>(status, "".toResponseBody()))
+                }
+            }
+
+            assertNull(DefaultUpdateCheckRepository(context, api).checkForUpdate(forceRefresh = true))
+            assertEquals(1, asked.size)
+        }
     }
 
     @Test

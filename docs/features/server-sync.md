@@ -14,6 +14,7 @@ Read this list first and jump to the one relevant heading — do not read the wh
 - [Connect-time configData Freshness](#connect-time-configdata-freshness)
 - [V2 Server Source (DEFAULT_V2)](#v2-server-source-default_v2)
 - [Source-Independent App Metadata Calls](#source-independent-app-metadata-calls)
+- [Waiting When the Server Asks](#waiting-when-the-server-asks)
 - [Hardprobe Trigger Points](#hardprobe-trigger-points)
 - [Status Sync: Live AIDL Push vs. Snapshot-Poll Fallback](#status-sync-live-aidl-push-vs-snapshot-poll-fallback)
 - [Foreground Service Lifecycle Guard in `syncEngineState()`](#foreground-service-lifecycle-guard-in-syncenginestate)
@@ -48,8 +49,8 @@ The coordinator owns this flow:
 | Main foreground entry (`onStart`) | `src/core/src/main/java/com/yahorzabotsin/openvpnclientgate/core/ui/main/MainActivityCore.kt` -> `MainViewModel` | `forceRefresh=false`, debounced, `cacheOnly=feature-flag dependent` |
 | Main initial selection load | `src/core/src/main/java/com/yahorzabotsin/openvpnclientgate/core/ui/main/MainViewModel.kt` | Pre-sync before `MainSelectionInteractor.loadInitialSelection(...)`. After the load completes, `updateSelectedServer(...)` is **skipped** when `pendingUserSelectionOverride=true` (user explicitly selected a server while the coroutine was in-flight). Both `loadInitialSelection()` and `syncServersForForegroundIfDue()` carry this double-guard to prevent any async startup path from clobbering an in-flight user selection. `isBackgroundRefresh=true` is also set on the sync call inside `loadInitialSelection()` to signal that this is a non-user-initiated refresh path. |
 | Periodic background refresh | `src/core/src/main/java/com/yahorzabotsin/openvpnclientgate/core/servers/refresh/ServerRefreshWorker.kt` | `forceRefresh=true`, `cacheOnly=false`, `clearCacheBeforeRefresh=false` |
-| SSE connection open (`onOpen`) | `src/core/src/main/java/com/yahorzabotsin/openvpnclientgate/core/servers/sse/SseServerEventsClient.kt` | `forceRefresh=true`, `cacheOnly=false`, `clearCacheBeforeRefresh=false`. Fires immediately on every successful SSE connection open — covers foreground returns, network reconnects, and initial launch. Added in SUB-03 (SSE reconnect correctness). |
-| SSE server-changed push event | `src/core/src/main/java/com/yahorzabotsin/openvpnclientgate/core/servers/sse/SseServerEventsClient.kt` | `forceRefresh=true`, `cacheOnly=false`, `clearCacheBeforeRefresh=false`. Fires when the backend pushes a `servers-changed` SSE event. Events are routed through a `MutableSharedFlow` with `debounce(500 ms)` so a burst of N rapid events collapses into a single sync call (added in SUB-04). Independent of the `onOpen` sync; both may fire in rapid succession on reconnect followed by an immediate push. |
+| SSE connection open (`onOpen`) | `src/core/src/main/java/com/yahorzabotsin/openvpnclientgate/core/servers/sse/SseServerEventsClient.kt` | `forceRefresh=true` at most once per 5 min, otherwise `false`; `cacheOnly=false`, `clearCacheBeforeRefresh=false`. A reconnect waits up to 10 s first. Fires immediately on every successful SSE connection open — covers foreground returns, network reconnects, and initial launch. Added in SUB-03 (SSE reconnect correctness). |
+| SSE server-changed push event | `src/core/src/main/java/com/yahorzabotsin/openvpnclientgate/core/servers/sse/SseServerEventsClient.kt` | `forceRefresh=true`, `cacheOnly=false`, `clearCacheBeforeRefresh=false`, after a random wait of up to 10 s. Fires when the backend pushes a `servers-changed` SSE event. Events are routed through a `MutableSharedFlow` with `debounce(500 ms)` so a burst of N rapid events collapses into a single sync call (added in SUB-04). Independent of the `onOpen` sync; both may fire in rapid succession on reconnect followed by an immediate push. |
 | Background UI update (via signal) | `src/core/src/main/java/com/yahorzabotsin/openvpnclientgate/core/ui/main/MainViewModel.kt` init + `onStoreVersionChanged()` | Cache-only load after `SelectedCountryVersionSignal.version` bump; no network sync |
 | Server source switch in settings | `src/core/src/main/java/com/yahorzabotsin/openvpnclientgate/core/ui/settings/SettingsViewModel.kt` | `forceRefresh=true`, `clearCacheBeforeRefresh=true` |
 
@@ -124,6 +125,28 @@ Stale persisted values from removed sources (`"DEFAULT"`, `"LEGACY"`, `"CUSTOM"`
 - Release notes (`What's New`) always use routes derived from `PRIMARY_SERVERS_URL` and do not depend on the selected server source.
 - Update checks (`Get Update`) always use routes derived from `PRIMARY_SERVERS_URL`. `FALLBACK_SERVERS_URL` is never trusted as an update host.
 
+## Waiting When the Server Asks
+
+`ServerWait` (`core/net/ServerWait.kt`) applies to the primary server only; VPN Gate is not affected.
+
+- A 429 or 503 starts a wait for that route (method and path, numbers in the path counting as one).
+  `Retry-After` is read as seconds or an HTTP date (measured against the answer's `Date`). Absent,
+  negative or unreadable: 60 s. Always between 1 s and 1 h.
+- While it lasts no request of the route is sent. The caller gets the same status at once, so screens
+  and messages are those of the real answer. Nothing sleeps in the request path.
+- The end of a wait is stored, so it holds after a process restart. A device clock moved back ends a
+  wait that would be longer than 1 h.
+- A repeat after `app_time` or `app_device` respects it too. One call sends at most four requests:
+  the request, the two steps of a device exchange and one repeat.
+- A 429 on the country list keeps the stored lists (any language, or a stored selection of this
+  source): no VPN Gate fallback. With nothing stored, and for every other failure, the fallback is
+  unchanged.
+- The update check does not try the older route after a 429 or 503.
+- The periodic refresh waits about 10 s and then 20 s (jittered) between its attempts.
+- The v2 list routes are cached with their `ETag` (20 MB in the cache directory). Every call still
+  asks the server with `If-None-Match`; a 304 uses the stored answer.
+- A probe attempt that falls inside a wait counts as one of its five attempts.
+
 ## Hardprobe Trigger Points
 
 **This section is the canonical, authoritative list** — `docs/guides/adb-cookbook.md` and
@@ -145,7 +168,7 @@ When a VPN disconnect or inactivity event fires, the following code paths can en
 
 In all paths, a server ID of 0 silently suppresses probe enqueue (covers both `LEVEL_NONETWORK` device-loss events and legacy CSV servers that have no integer ID from the v2 API). `ProbeRequestQueue` uses WorkManager `KEEP` deduplication, so rapid re-enqueue for the same server ID does not double-fire. It is wired by Koin in `OpenVpnService.onCreate()` and cleared in `onDestroy()`; `ServerAutoSwitcher.probeRequestQueue` is set from the same Koin instance at that time.
 
-**Delivery limits** (`ProbeRequestWorker`): 202 is success; 403, 404 and 422 are final. 429, 5xx, any other status and network errors are retried with exponential backoff from 30 s, at most 5 attempts in all; then the request is dropped.
+**Delivery limits** (`ProbeRequestWorker`): 202 is success; 403, 404 and 422 are final. 429, 5xx, any other status and network errors are retried with exponential backoff from 30 s (each repeat also waits up to 15 s at random), at most 5 attempts in all; then the request is dropped.
 
 See [adb-cookbook.md](../guides/adb-cookbook.md) for logcat filters and device commands useful when verifying these trigger points.
 
@@ -275,8 +298,9 @@ without polling.
   `ProcessLifecycleOwner` observer after `startKoin`. On `onStart` the SSE connection loop
   begins; on `onStop` it is cancelled gracefully. The client is therefore active only while the
   app is in the foreground.
-- **Backoff**: On network error or non-2xx response the client retries with exponential backoff
-  starting at 5 s and capping at 5 min. The backoff counter is reset **only** in `onClosed` /
+- **Backoff**: On network error or non-2xx response the client retries with jittered exponential backoff
+  starting at 5 s and capping at 5 min (each wait is between half of that value and all of it).
+  Only the first connection of a start is made at once. A wait the server asked for is kept. The backoff counter is reset **only** in `onClosed` /
   `onFailure` via `maybeResetBackoff()`, which applies a stability-threshold guard: the counter
   is reset only when the connection was alive for at least `STABLE_CONNECTION_RESET_DELAY_MS`
   (10 s). Receiving an `onEvent` callback does **not** reset the counter (changed in SUB-03 to

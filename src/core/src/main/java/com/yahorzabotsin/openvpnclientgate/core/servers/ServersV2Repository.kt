@@ -948,6 +948,13 @@ class ServersV2Repository(
         return result
     }
 
+    /** Whether a country list is stored, in any language. */
+    fun hasStoredCountries(context: Context): Boolean =
+        context.cacheDir.listFiles().orEmpty().any {
+            (it.name == COUNTRIES_CACHE_FILE_LEGACY || it.name.startsWith(COUNTRIES_CACHE_FILE_PREFIX)) &&
+                it.name.endsWith(SERVERS_CACHE_FILE_SUFFIX)
+        }
+
     /** Clears the countries cache (timestamp only; file left until overwritten). */
     fun clearCountriesCache(context: Context) {
         context.cacheDir.listFiles()?.filter {

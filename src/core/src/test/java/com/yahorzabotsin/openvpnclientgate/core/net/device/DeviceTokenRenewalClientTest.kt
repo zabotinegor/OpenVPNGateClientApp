@@ -2,8 +2,11 @@ package com.yahorzabotsin.openvpnclientgate.core.net.device
 
 import com.yahorzabotsin.openvpnclientgate.core.net.AppRequestSigner
 import com.yahorzabotsin.openvpnclientgate.core.net.AppRequestSignerTest
+import com.yahorzabotsin.openvpnclientgate.core.net.InMemoryServerWaitStore
 import com.yahorzabotsin.openvpnclientgate.core.net.ServerClock
+import com.yahorzabotsin.openvpnclientgate.core.net.ServerWait
 import com.yahorzabotsin.openvpnclientgate.core.net.addAppRequestSigning
+import com.yahorzabotsin.openvpnclientgate.core.net.addServerWait
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.mockwebserver.Dispatcher
@@ -56,6 +59,7 @@ class DeviceTokenRenewalClientTest {
     private var routesKnown = true
     private var challengeRefused = false
     private var tokensAccepted = true
+    private var acceptedStatus = 200
     private val now = Instant.parse("2026-01-01T00:00:00Z").toEpochMilli()
 
     @Before
@@ -77,7 +81,7 @@ class DeviceTokenRenewalClientTest {
                 }
                 apiAttempts.incrementAndGet()
                 if (request.getHeader("X-App-Device-Token") != null && tokensAccepted) {
-                    return MockResponse().setBody("ok")
+                    return MockResponse().setResponseCode(acceptedStatus).setBody("ok")
                 }
                 expectedRefusals.countDown()
                 return refusal()
@@ -93,7 +97,7 @@ class DeviceTokenRenewalClientTest {
         .setHeader("Content-Type", "application/problem+json")
         .setBody("""{"code":"app_device"}""")
 
-    private fun client(renewWaitMs: Long = 5_000): OkHttpClient {
+    private fun client(renewWaitMs: Long = 5_000, wait: ServerWait? = null): OkHttpClient {
         lateinit var client: OkHttpClient
         val clock = ServerClock { now }
         val device = DeviceAttestation(
@@ -113,6 +117,7 @@ class DeviceTokenRenewalClientTest {
         )!!
         client = OkHttpClient.Builder()
             .addAppRequestSigning(server.url("/"), signer, clock, { 1L }, device)
+            .apply { if (wait != null) addServerWait(wait) }
             .build()
         return client
     }
@@ -172,6 +177,19 @@ class DeviceTokenRenewalClientTest {
         assertEquals(original, client.get())
         assertEquals(3, apiAttempts.get())
         assertEquals(1, challenges.get())
+    }
+
+    @Test
+    fun `one call sends at most four requests when the repeat is told to wait`() {
+        acceptedStatus = 429
+        val client = client(wait = ServerWait(server.url("/"), InMemoryServerWaitStore()) { now })
+
+        assertEquals(429, client.get().first)
+        // The request, the two steps of the exchange and one repeat.
+        assertEquals(4, server.requestCount)
+
+        repeat(3) { assertEquals(429, client.get().first) }
+        assertEquals(4, server.requestCount)
     }
 
     @Test(timeout = 4_000)

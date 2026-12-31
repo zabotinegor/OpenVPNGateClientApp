@@ -5,6 +5,7 @@ import androidx.lifecycle.LifecycleOwner
 import com.yahorzabotsin.openvpnclientgate.core.ApiConstants
 import com.yahorzabotsin.openvpnclientgate.core.logging.AppLog
 import com.yahorzabotsin.openvpnclientgate.core.logging.LogTags
+import com.yahorzabotsin.openvpnclientgate.core.net.Backoff
 import com.yahorzabotsin.openvpnclientgate.core.servers.ServerSelectionSyncCoordinator
 import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.CancellationException
@@ -30,6 +31,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.min
 import kotlin.math.pow
+import kotlin.random.Random
 
 /**
  * SSE client that connects to `GET /api/v1/servers/events` and triggers a server-list re-fetch
@@ -37,7 +39,7 @@ import kotlin.math.pow
  *
  * The connection starts when the app enters the foreground and stops gracefully when it goes
  * to the background. On network errors or non-2xx responses the client silently backs off
- * with exponential backoff (initial 5 s, max 5 min). After [urlFailureThreshold] consecutive
+ * with jittered exponential backoff (initial 5 s, max 5 min), and longer when the server asks. After [urlFailureThreshold] consecutive
  * failures on the current URL the client cycles to the next candidate (primary → fallback →
  * … → back to primary). The existing WorkManager periodic refresh
  * ([ServerSelectionSyncCoordinator] via [ServerRefreshWorker]) is left untouched.
@@ -48,7 +50,11 @@ class SseServerEventsClient(
     sseUrlsProvider: () -> List<String> = { defaultSseUrls() },
     internal val stableConnectionResetDelayMs: Long = STABLE_CONNECTION_RESET_DELAY_MS,
     internal val debounceMs: Long = DEBOUNCE_MS,
-    internal val urlFailureThreshold: Int = URL_FAILURE_THRESHOLD
+    internal val urlFailureThreshold: Int = URL_FAILURE_THRESHOLD,
+    private val waitRemainingMs: (String) -> Long = { 0L },
+    private val random: () -> Double = Random::nextDouble,
+    private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
+    private val sleep: suspend (Long) -> Unit = { delay(it) }
 ) : DefaultLifecycleObserver {
 
     init {
@@ -96,6 +102,12 @@ class SseServerEventsClient(
         onBufferOverflow = BufferOverflow.DROP_OLDEST
     )
 
+    /** When the last forced refresh for a connection ran, on [nowMs]; kept across stop and start. */
+    private val lastOpenRefreshMs = AtomicLong(NEVER)
+
+    /** Whether a connection has opened since the last [start]. */
+    private val openedSinceStart = AtomicBoolean(false)
+
     // ── Lifecycle ──────────────────────────────────────────────────────────────
 
     override fun onStart(owner: LifecycleOwner) {
@@ -116,6 +128,7 @@ class SseServerEventsClient(
         }
         require(sseUrls.isNotEmpty()) { "Candidate SSE URLs list must not be empty" }
         AppLog.i(tag, "SSE client starting; ${sseUrls.size} candidate url(s)")
+        openedSinceStart.set(false)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         clientScope = scope
         scope.launch { collectSyncTrigger() }
@@ -147,12 +160,24 @@ class SseServerEventsClient(
     }
 
     private suspend fun runReconnectLoop() {
+        var first = true
         while (running.get()) {
             val attempt = reconnectAttempt.getAndIncrement()
-            if (attempt > 0) {
-                val delayMs = backoffDelayMs(attempt)
+            // Only the first connection of a start goes at once, also after the counter was reset.
+            val backoffMs = if (first) 0L else Backoff.delayMs(
+                attempt.coerceAtLeast(1), INITIAL_BACKOFF_MS, MAX_BACKOFF_MS, random
+            )
+            first = false
+            val askedMs = waitRemainingMs(currentSseUrl())
+            // The jitter after an asked wait keeps the callers from coming back together.
+            val delayMs = if (askedMs > 0L) {
+                maxOf(backoffMs, askedMs + (random() * EVENT_JITTER_MS).toLong())
+            } else {
+                backoffMs
+            }
+            if (delayMs > 0L) {
                 AppLog.d(tag, "SSE reconnect in ${delayMs}ms (attempt=$attempt)")
-                delay(delayMs)
+                sleep(delayMs)
                 if (!running.get()) break
             }
 
@@ -202,7 +227,7 @@ class SseServerEventsClient(
                 if (connectionJob?.isActive != true) return
                 AppLog.i(tag, "SSE connection opened (HTTP ${response.code})")
                 openedAt.set(System.nanoTime())
-                clientScope?.launch { doSync() }
+                clientScope?.launch { refreshAfterOpen() }
             }
 
             override fun onEvent(
@@ -284,13 +309,30 @@ class SseServerEventsClient(
     private suspend fun collectSyncTrigger() {
         _syncTrigger
             .debounce(debounceMs)
-            .collect { doSync() }
+            .collect {
+                // Every client gets the event at the same moment.
+                sleep((random() * EVENT_JITTER_MS).toLong())
+                doSync()
+            }
     }
 
-    /** Executes a forced server re-fetch; propagates [CancellationException]. */
-    private suspend fun doSync() {
+    /**
+     * Catches up on changes missed while not connected, at most once per [OPEN_REFRESH_INTERVAL_MS];
+     * a connection opened sooner reads the stored lists. A reconnect waits a random moment first.
+     */
+    private suspend fun refreshAfterOpen() {
+        if (openedSinceStart.getAndSet(true)) sleep((random() * EVENT_JITTER_MS).toLong())
+        val now = nowMs()
+        val last = lastOpenRefreshMs.get()
+        val force = last == NEVER || now - last >= OPEN_REFRESH_INTERVAL_MS
+        if (force) lastOpenRefreshMs.set(now)
+        doSync(force)
+    }
+
+    /** Executes a server re-fetch; propagates [CancellationException]. */
+    private suspend fun doSync(forceRefresh: Boolean = true) {
         try {
-            syncCoordinator.sync(forceRefresh = true, cacheOnly = false)
+            syncCoordinator.sync(forceRefresh = forceRefresh, cacheOnly = false)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -327,6 +369,9 @@ class SseServerEventsClient(
         internal const val STABLE_CONNECTION_RESET_DELAY_MS = 10_000L
         internal const val DEBOUNCE_MS = 500L
         internal const val URL_FAILURE_THRESHOLD = 3
+        internal const val EVENT_JITTER_MS = 10_000L
+        internal const val OPEN_REFRESH_INTERVAL_MS = 5 * 60 * 1_000L
+        private const val NEVER = Long.MIN_VALUE
 
         /**
          * Returns the SSE endpoint URL derived from PRIMARY_SERVERS_URL.
