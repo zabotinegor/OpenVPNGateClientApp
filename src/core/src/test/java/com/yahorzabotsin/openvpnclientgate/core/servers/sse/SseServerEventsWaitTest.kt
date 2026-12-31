@@ -133,6 +133,16 @@ class SseServerEventsWaitTest {
     }
 
     @Test
+    fun `the reconnect wait doubles with every failure up to the cap`() {
+        repeat(9) { server.enqueue(MockResponse().setResponseCode(500)) }
+
+        start(connections = 8)
+
+        val full = listOf(5L, 10L, 20L, 40L, 80L, 160L, 300L, 300L).map { it * 1_000 }
+        assertEquals(full.map { it * 3 / 4 }, List(8) { waits.next()!! })
+    }
+
+    @Test
     fun `a forced refresh that failed is tried again after a minute and no sooner`() {
         val opened = unstarted()
         syncFailure = java.io.IOException("lost")

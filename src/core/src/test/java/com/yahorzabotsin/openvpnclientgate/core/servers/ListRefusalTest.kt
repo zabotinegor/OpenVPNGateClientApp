@@ -94,6 +94,12 @@ class ListRefusalTest {
 
     private fun refusal(status: Int) = MockResponse().setResponseCode(status)
 
+    private fun servers() = MockResponse()
+        .setHeader("Content-Type", "application/json")
+        .setHeader("Cache-Control", "private, max-age=60")
+        .setHeader("ETag", "\"s1\"")
+        .setBody("""{"items":[],"total":0}""")
+
     private fun storedSource() = UserSettingsStore.load(context).serverSource
 
     @Test
@@ -152,6 +158,36 @@ class ListRefusalTest {
         }
 
         assertEquals(2, fallbackCalls)
+    }
+
+    @Test
+    fun `a 429 with only a stored selection of this source does not fall back`() {
+        SelectedCountryStore.saveSelection(context, "Japan", listOf(selected(id = 7)))
+        server.enqueue(refusal(429))
+
+        sync()
+
+        assertEquals(0, fallbackCalls)
+        assertEquals(ServerSource.DEFAULT_V2, storedSource())
+    }
+
+    private fun selected(id: Int) = Server(
+        lineIndex = 0, name = "s", city = "Tokyo", country = Country("Japan", "JP"), ping = 0,
+        signalStrength = SignalStrength.WEAK, ip = "192.0.2.1", score = 0, speed = 0L,
+        numVpnSessions = 0, uptime = 0L, totalUsers = 0L, totalTraffic = 0L, logType = "",
+        operator = "", message = "", configData = "config", id = id
+    )
+
+    @Test
+    fun `a server page is asked for with its validator`() = runBlocking {
+        server.enqueue(servers())
+        server.enqueue(MockResponse().setResponseCode(304).setHeader("ETag", "\"s1\""))
+
+        repository.getServersPage(context, "JP", 0, 50, pagingSessionId = "one")
+        repository.getServersPage(context, "JP", 0, 50, pagingSessionId = "two")
+
+        assertNull(server.takeRequest().getHeader("If-None-Match"))
+        assertEquals("\"s1\"", server.takeRequest().getHeader("If-None-Match"))
     }
 
     @Test

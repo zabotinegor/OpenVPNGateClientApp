@@ -38,60 +38,6 @@ class SseServerEventsClientTest {
         Timber.uprootAll()
     }
 
-    // ── Backoff unit tests (pure, no network) ────────────────────────────────
-
-    @Test
-    fun `backoffDelayMs returns INITIAL_BACKOFF_MS for attempt 0`() {
-        val client = buildClient()
-        assertEquals(
-            SseServerEventsClient.INITIAL_BACKOFF_MS,
-            client.backoffDelayMs(0)
-        )
-    }
-
-    @Test
-    fun `backoffDelayMs returns INITIAL_BACKOFF_MS for attempt 1`() {
-        val client = buildClient()
-        // attempt 1: 5000 * 2^0 = 5000
-        assertEquals(
-            SseServerEventsClient.INITIAL_BACKOFF_MS,
-            client.backoffDelayMs(1)
-        )
-    }
-
-    @Test
-    fun `backoffDelayMs doubles for each additional attempt`() {
-        val client = buildClient()
-        assertEquals(
-            SseServerEventsClient.INITIAL_BACKOFF_MS * 2,
-            client.backoffDelayMs(2)
-        )
-        assertEquals(
-            SseServerEventsClient.INITIAL_BACKOFF_MS * 4,
-            client.backoffDelayMs(3)
-        )
-        assertEquals(
-            SseServerEventsClient.INITIAL_BACKOFF_MS * 8,
-            client.backoffDelayMs(4)
-        )
-    }
-
-    @Test
-    fun `backoffDelayMs is capped at MAX_BACKOFF_MS`() {
-        val client = buildClient()
-        val delay = client.backoffDelayMs(100)
-        assertTrue(
-            "Expected delay <= MAX_BACKOFF_MS but was $delay",
-            delay <= SseServerEventsClient.MAX_BACKOFF_MS
-        )
-        assertEquals(SseServerEventsClient.MAX_BACKOFF_MS, delay)
-    }
-
-    @Test
-    fun `backoffDelayMs cap is exactly 5 minutes`() {
-        assertEquals(300_000L, SseServerEventsClient.MAX_BACKOFF_MS)
-    }
-
     // ── Lifecycle start/stop ─────────────────────────────────────────────────
 
     @Test

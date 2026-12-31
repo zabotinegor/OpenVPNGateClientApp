@@ -29,8 +29,6 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
-import kotlin.math.min
-import kotlin.math.pow
 import kotlin.random.Random
 
 /**
@@ -360,18 +358,6 @@ class SseServerEventsClient(
     private fun cancelActiveEventSource() {
         activeEventSource?.cancel()
         activeEventSource = null
-    }
-
-    // ── Backoff ────────────────────────────────────────────────────────────────
-
-    /**
-     * Exponential backoff: 5 s * 2^(attempt-1), capped at [MAX_BACKOFF_MS].
-     * Attempt 1 → 5 s, 2 → 10 s, 3 → 20 s … cap at 5 min.
-     */
-    internal fun backoffDelayMs(attempt: Int): Long {
-        if (attempt <= 0) return INITIAL_BACKOFF_MS
-        val raw = INITIAL_BACKOFF_MS * 2.0.pow((attempt - 1).toDouble())
-        return min(raw.toLong(), MAX_BACKOFF_MS)
     }
 
     companion object {
