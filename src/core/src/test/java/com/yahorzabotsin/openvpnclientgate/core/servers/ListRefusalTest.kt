@@ -2,6 +2,9 @@ package com.yahorzabotsin.openvpnclientgate.core.servers
 
 import android.content.Context
 import com.yahorzabotsin.openvpnclientgate.core.di.withListCache
+import com.yahorzabotsin.openvpnclientgate.core.net.InMemoryServerWaitStore
+import com.yahorzabotsin.openvpnclientgate.core.net.ServerWait
+import com.yahorzabotsin.openvpnclientgate.core.net.addServerWait
 import com.yahorzabotsin.openvpnclientgate.core.settings.LanguageOption
 import com.yahorzabotsin.openvpnclientgate.core.settings.ServerSource
 import com.yahorzabotsin.openvpnclientgate.core.settings.UserSettings
@@ -43,7 +46,12 @@ class ListRefusalTest {
         )
         val api = Retrofit.Builder()
             .baseUrl(server.url("/"))
-            .client(OkHttpClient().withListCache(context.cacheDir))
+            .client(
+                OkHttpClient.Builder()
+                    .addServerWait(ServerWait(server.url("/"), InMemoryServerWaitStore()))
+                    .build()
+                    .withListCache(context.cacheDir)
+            )
             .addConverterFactory(GsonConverterFactory.create())
             .build()
             .create(ServersV2Api::class.java)
@@ -96,6 +104,21 @@ class ListRefusalTest {
 
         sync()
 
+        assertEquals(0, fallbackCalls)
+        assertEquals(ServerSource.DEFAULT_V2, storedSource())
+    }
+
+    @Test
+    fun `a forced sync during a wait keeps the source and sends nothing`() {
+        server.enqueue(countries())
+        server.enqueue(refusal(429))
+        sync()
+        sync()
+
+        // What a tap on the source switch runs.
+        sync()
+
+        assertEquals(2, server.requestCount)
         assertEquals(0, fallbackCalls)
         assertEquals(ServerSource.DEFAULT_V2, storedSource())
     }

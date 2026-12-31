@@ -11,6 +11,15 @@ import com.yahorzabotsin.openvpnclientgate.core.settings.LanguageOption
 import com.yahorzabotsin.openvpnclientgate.core.settings.ServerSource
 import com.yahorzabotsin.openvpnclientgate.core.settings.UserSettings
 import com.yahorzabotsin.openvpnclientgate.core.settings.UserSettingsStore
+import com.yahorzabotsin.openvpnclientgate.core.PrimaryDomainRoutes
+import com.yahorzabotsin.openvpnclientgate.core.net.InMemoryServerWaitStore
+import com.yahorzabotsin.openvpnclientgate.core.net.ServerWait
+import com.yahorzabotsin.openvpnclientgate.core.net.addServerWait
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import retrofit2.Retrofit
 import kotlinx.coroutines.test.runTest
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.ResponseBody
@@ -37,6 +46,43 @@ class UpdateCheckRepositoryTest {
         context.getSharedPreferences("user_settings", Context.MODE_PRIVATE).edit().clear().commit()
         context.getSharedPreferences("update_check_cache", Context.MODE_PRIVATE).edit().clear().commit()
         setPackageInfo(versionName = "1.0", buildNumber = 1L)
+    }
+
+    @Test
+    fun `a check by hand during a wait ends without a result and sends nothing`() = runTest {
+        val source = "https://primary.example.invalid/"
+        val wait = ServerWait(source.toHttpUrl(), InMemoryServerWaitStore())
+        val url = PrimaryDomainRoutes.updateCheckUrl(
+            baseUrl = source,
+            apiVersion = 2,
+            platform = "mobile",
+            releaseType = BuildConfig.APP_RELEASE_TYPE.trim().lowercase(),
+            currentBuild = 1L,
+            locale = "en"
+        )!!
+        wait.record(
+            okhttp3.Response.Builder()
+                .request(Request.Builder().url(url).build())
+                .protocol(Protocol.HTTP_1_1)
+                .code(429)
+                .message("refused")
+                .build()
+        )
+        var sent = 0
+        val client = OkHttpClient.Builder()
+            .addServerWait(wait)
+            .addInterceptor { chain ->
+                sent++
+                chain.proceed(chain.request())
+            }
+            .build()
+        val api = Retrofit.Builder().baseUrl(source).client(client).build()
+            .create(UpdateCheckApi::class.java)
+        UserSettingsStore.save(context, UserSettings(language = LanguageOption.ENGLISH))
+        val repository = DefaultUpdateCheckRepository(context, api, sourcesOverride = listOf(source))
+
+        assertNull(repository.checkForUpdate(forceRefresh = true))
+        assertEquals(0, sent)
     }
 
     @Test

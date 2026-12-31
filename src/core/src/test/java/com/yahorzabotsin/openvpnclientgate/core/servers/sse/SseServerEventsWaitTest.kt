@@ -2,7 +2,9 @@ package com.yahorzabotsin.openvpnclientgate.core.servers.sse
 
 import com.yahorzabotsin.openvpnclientgate.core.servers.Server
 import com.yahorzabotsin.openvpnclientgate.core.servers.ServerSelectionSyncCoordinator
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -23,6 +25,8 @@ class SseServerEventsWaitTest {
     private val waits = LinkedBlockingQueue<Long>()
     private val refreshes = LinkedBlockingQueue<Boolean>()
     private var client: SseServerEventsClient? = null
+    private var syncFailure: Exception? = null
+    private var now = 0L
 
     private val coordinator = object : ServerSelectionSyncCoordinator {
         override suspend fun sync(
@@ -31,6 +35,7 @@ class SseServerEventsWaitTest {
             clearCacheBeforeRefresh: Boolean
         ): List<Server> {
             refreshes.add(forceRefresh)
+            syncFailure?.let { throw it }
             return emptyList()
         }
 
@@ -76,6 +81,22 @@ class SseServerEventsWaitTest {
         ).also { it.start() }
     }
 
+    /** A connection opening at [atMs] without a stream; returns whether it forced the refresh. */
+    private fun openAt(opened: SseServerEventsClient, atMs: Long): Boolean {
+        now = atMs
+        runBlocking { runCatching { opened.refreshAfterOpen() } }
+        return refreshes.next()!!
+    }
+
+    private fun unstarted() = SseServerEventsClient(
+        okHttpClient = OkHttpClient(),
+        syncCoordinator = coordinator,
+        sseUrlsProvider = { listOf(server.url("/events").toString()) },
+        random = { 0.0 },
+        nowMs = { now },
+        sleep = {}
+    )
+
     private fun <T> LinkedBlockingQueue<T>.next(): T? = poll(5, TimeUnit.SECONDS)
 
     @Test
@@ -111,7 +132,33 @@ class SseServerEventsWaitTest {
         assertEquals(0, server.requestCount)
     }
 
+    @Test
+    fun `a forced refresh that failed is tried again after a minute and no sooner`() {
+        val opened = unstarted()
+        syncFailure = java.io.IOException("lost")
+
+        assertEquals(true, openAt(opened, 0L))
+        assertEquals(false, openAt(opened, RETRY_MS - 1))
+        assertEquals(true, openAt(opened, RETRY_MS))
+        assertEquals(false, openAt(opened, RETRY_MS + 1))
+
+        syncFailure = null
+        assertEquals(true, openAt(opened, 2 * RETRY_MS))
+        assertEquals(false, openAt(opened, 3 * RETRY_MS))
+        assertEquals(true, openAt(opened, 2 * RETRY_MS + SseServerEventsClient.OPEN_REFRESH_INTERVAL_MS))
+    }
+
+    @Test
+    fun `a forced refresh that was cancelled is tried again after a minute`() {
+        val opened = unstarted()
+        syncFailure = CancellationException("stopped")
+
+        assertEquals(true, openAt(opened, 0L))
+        assertEquals(true, openAt(opened, RETRY_MS))
+    }
+
     private companion object {
+        const val RETRY_MS = SseServerEventsClient.OPEN_RETRY_INTERVAL_MS
         const val JITTER_MS = SseServerEventsClient.EVENT_JITTER_MS / 2
         const val BACKOFF_MS = SseServerEventsClient.INITIAL_BACKOFF_MS * 3 / 4
     }

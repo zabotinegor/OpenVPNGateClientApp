@@ -50,18 +50,23 @@ class ServerWait(
     private val store: ServerWaitStore,
     private val nowMs: () -> Long = System::currentTimeMillis
 ) {
+    /** Keeps a read of a wait and the write or removal that follows it together. */
+    private val lock = Any()
+
     /** The wait still running for this request, or null. */
     fun active(method: String, url: HttpUrl): ServerWaitEntry? {
         if (!url.hasSameOrigin(primary)) return null
         val route = route(method, url)
-        val entry = store.read(route) ?: return null
-        val remaining = entry.untilMs - nowMs()
-        // Longer than any wait can be means that the device clock was moved back.
-        if (remaining <= 0 || remaining > MAX_WAIT_MS) {
-            store.remove(route)
-            return null
+        synchronized(lock) {
+            val entry = store.read(route) ?: return null
+            val remaining = entry.untilMs - nowMs()
+            // Longer than any wait can be means that the device clock was moved back.
+            if (remaining <= 0 || remaining > MAX_WAIT_MS) {
+                store.remove(route)
+                return null
+            }
+            return entry
         }
-        return entry
     }
 
     fun remainingMs(method: String, url: HttpUrl): Long =
@@ -78,10 +83,12 @@ class ServerWait(
         val seconds = waitSeconds(response)
         val until = nowMs() + seconds * 1000
         val route = route(request.method, request.url)
-        val known = store.read(route)?.untilMs ?: 0L
-        // A shorter answer of a request that was already under way does not end a longer wait.
-        if (until > known || known - nowMs() > MAX_WAIT_MS) {
-            store.write(route, ServerWaitEntry(response.code, until))
+        synchronized(lock) {
+            val known = store.read(route)?.untilMs ?: 0L
+            // A shorter answer of a request that was already under way does not end a longer wait.
+            if (until > known || known - nowMs() > MAX_WAIT_MS) {
+                store.write(route, ServerWaitEntry(response.code, until))
+            }
         }
         return seconds
     }

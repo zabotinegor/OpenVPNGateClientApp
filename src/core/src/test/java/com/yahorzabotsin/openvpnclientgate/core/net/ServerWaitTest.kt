@@ -2,8 +2,10 @@ package com.yahorzabotsin.openvpnclientgate.core.net
 
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.After
@@ -161,6 +163,41 @@ class ServerWaitTest {
         assertEquals(200, get(primary.url("/a")))
         assertEquals(5, primary.requestCount)
     }
+
+    @Test
+    fun `a shorter answer arriving at the same moment does not replace a longer wait`() {
+        lateinit var guarded: ServerWait
+        var other: Thread? = null
+        val interleaving = object : ServerWaitStore by store {
+            override fun read(route: String): ServerWaitEntry? {
+                val seen = store.read(route)
+                if (other == null) {
+                    // Runs the longer answer between this read and the write that follows it.
+                    val thread = Thread { guarded.record(answer("3600")) }
+                    other = thread
+                    thread.start()
+                    while (thread.state != Thread.State.BLOCKED &&
+                        thread.state != Thread.State.TERMINATED
+                    ) {
+                        Thread.yield()
+                    }
+                }
+                return seen
+            }
+        }
+        guarded = ServerWait(primary.url("/"), interleaving) { now }
+        guarded.record(answer("60"))
+        other!!.join()
+        assertEquals(3_600_000L, guarded.remainingMs("GET", primary.url("/a")))
+    }
+
+    private fun answer(retryAfter: String) = Response.Builder()
+        .request(Request.Builder().url(primary.url("/a")).build())
+        .protocol(Protocol.HTTP_1_1)
+        .code(429)
+        .message("refused")
+        .header("Retry-After", retryAfter)
+        .build()
 
     private companion object {
         const val START = 1_900_000_000_000L

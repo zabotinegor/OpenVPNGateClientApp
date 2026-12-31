@@ -319,26 +319,38 @@ class SseServerEventsClient(
     /**
      * Catches up on changes missed while not connected, at most once per [OPEN_REFRESH_INTERVAL_MS];
      * a connection opened sooner reads the stored lists. A reconnect waits a random moment first.
+     * A forced refresh that failed or was cancelled caught nothing up, so a connection opened
+     * [OPEN_RETRY_INTERVAL_MS] later may force it again.
      */
-    private suspend fun refreshAfterOpen() {
+    internal suspend fun refreshAfterOpen() {
         if (openedSinceStart.getAndSet(true)) sleep((random() * EVENT_JITTER_MS).toLong())
         val now = nowMs()
         val last = lastOpenRefreshMs.get()
-        val force = last == NEVER || now - last >= OPEN_REFRESH_INTERVAL_MS
-        if (force) lastOpenRefreshMs.set(now)
-        doSync(force)
+        // Claimed atomically: two connections opening together force one refresh.
+        val force = (last == NEVER || now - last >= OPEN_REFRESH_INTERVAL_MS) &&
+            lastOpenRefreshMs.compareAndSet(last, now)
+        var caughtUp = false
+        try {
+            caughtUp = doSync(force)
+        } finally {
+            if (force && !caughtUp) {
+                val retryFrom = now - OPEN_REFRESH_INTERVAL_MS + OPEN_RETRY_INTERVAL_MS
+                lastOpenRefreshMs.compareAndSet(now, retryFrom)
+            }
+        }
     }
 
-    /** Executes a server re-fetch; propagates [CancellationException]. */
-    private suspend fun doSync(forceRefresh: Boolean = true) {
+    /** Executes a server re-fetch; false when it threw. Propagates [CancellationException]. */
+    private suspend fun doSync(forceRefresh: Boolean = true): Boolean =
         try {
             syncCoordinator.sync(forceRefresh = forceRefresh, cacheOnly = false)
+            true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             AppLog.w(tag, "Server re-fetch triggered by SSE event failed", e)
+            false
         }
-    }
 
     private fun handleServersChangedEvent() {
         AppLog.i(tag, "servers-changed event received; triggering server re-fetch")
@@ -371,6 +383,7 @@ class SseServerEventsClient(
         internal const val URL_FAILURE_THRESHOLD = 3
         internal const val EVENT_JITTER_MS = 10_000L
         internal const val OPEN_REFRESH_INTERVAL_MS = 5 * 60 * 1_000L
+        internal const val OPEN_RETRY_INTERVAL_MS = 60 * 1_000L
         private const val NEVER = Long.MIN_VALUE
 
         /**
