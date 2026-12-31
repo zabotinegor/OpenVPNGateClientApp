@@ -147,8 +147,26 @@ class WaitingScreensTest {
     }
 
     @Test
-    fun `opening a country with nothing stored shows the usual error`() = runBlocking {
+    fun `opening a country with nothing stored shows the usual error`() {
         startWait(stored = false)
+        openingJapanShowsTheError()
+    }
+
+    @Test
+    fun `a wait on the server list itself shows the usual error`() {
+        runBlocking {
+            server.enqueue(
+                MockResponse().setBody("""[{"code":"JP","name":"Japan","serverCount":1}]""")
+            )
+            repository.getCountries(context, forceRefresh = true)
+            server.enqueue(MockResponse().setResponseCode(429).setHeader("Retry-After", "600"))
+            runCatching { repository.getServersPage(context, "JP", 0, 50, pagingSessionId = "earlier") }
+        }
+        assertEquals(2, server.requestCount)
+        openingJapanShowsTheError()
+    }
+
+    private fun openingJapanShowsTheError() = runBlocking {
         val before = server.requestCount
         val screen = CountryServersViewModel(
             DefaultCountryServersInteractor(context, vpnGate, repository),

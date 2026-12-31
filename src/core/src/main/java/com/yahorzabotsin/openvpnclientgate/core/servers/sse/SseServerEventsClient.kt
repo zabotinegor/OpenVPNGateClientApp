@@ -51,7 +51,7 @@ class SseServerEventsClient(
     internal val stableConnectionResetDelayMs: Long = STABLE_CONNECTION_RESET_DELAY_MS,
     internal val debounceMs: Long = DEBOUNCE_MS,
     internal val urlFailureThreshold: Int = URL_FAILURE_THRESHOLD,
-    private val waitRemainingMs: (String) -> Long = { 0L },
+    internal val waitRemainingMs: (String) -> Long = { 0L },
     private val random: () -> Double = Random::nextDouble,
     private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
     private val sleep: suspend (Long) -> Unit = { delay(it) }
@@ -319,7 +319,7 @@ class SseServerEventsClient(
     /**
      * Catches up on changes missed while not connected, at most once per [OPEN_REFRESH_INTERVAL_MS];
      * a connection opened sooner reads the stored lists. A reconnect waits a random moment first.
-     * A forced refresh that failed or was cancelled caught nothing up, so a connection opened
+     * A forced refresh that threw or was cancelled caught nothing up, so a connection opened
      * [OPEN_RETRY_INTERVAL_MS] later may force it again.
      */
     internal suspend fun refreshAfterOpen() {
