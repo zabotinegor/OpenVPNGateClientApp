@@ -143,8 +143,9 @@ Stale persisted values from removed sources (`"DEFAULT"`, `"LEGACY"`, `"CUSTOM"`
 - With nothing stored, VPN Gate stands in: its lists are shown and read, but it is **not** saved as the
   server source (`UserSettingsStore.shownSource` differs from the chosen `serverSource`, which Settings
   keeps showing). That a stand-in is shown is stored apart from the chosen source, so it holds after a
-  restart. It ends when a sync that asks the server succeeds, or when the user picks a source. A later
-  failure or a cache-only sync does not end it. Screens already open keep working with the rows they
+  restart. It ends when a sync that asks the server succeeds, when a refusal finds our lists stored, when the
+  user picks a source, or when another failure saves VPN Gate as the source. No other failure and no
+  cache-only sync ends it. Screens already open keep working with the rows they
   loaded.
 - For every other failure the fallback is unchanged, including saving VPN Gate as the source.
 - The update check does not try the older route after a 429 or 503.
