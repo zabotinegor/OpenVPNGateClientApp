@@ -114,6 +114,11 @@ class ServersV2Repository(
     // this class has any business seeding a session's capture.
     private val pageSessionPins: ConcurrentHashMap<String, PagingSessionPin> = ConcurrentHashMap()
 
+    private val failedListFetches = AtomicLong(0L)
+
+    /** How many fetches of a whole list have failed, those a stored list answered included. */
+    val listFetchFailures: Long get() = failedListFetches.get()
+
     // Highest cache-write ticket that has already written a country's full-list cache, keyed by
     // canonical country key. A writer may only write when no LATER-started writer has written
     // this country already, which is what stops an older one that finishes last from replacing a
@@ -886,6 +891,7 @@ class ServersV2Repository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            failedListFetches.incrementAndGet()
             AppLog.w(TAG, "$logPrefix: network fetch or parse failure (${e.javaClass.simpleName})", e)
             if (cacheFile.isFile) {
                 AppLog.d(TAG, "$logPrefix: falling back to stale cache after network error")

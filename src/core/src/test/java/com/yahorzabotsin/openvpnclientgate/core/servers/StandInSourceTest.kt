@@ -166,6 +166,19 @@ class StandInSourceTest {
         }
 
     @Test
+    fun `a sync answered by the stored list counts as a failed fetch`() {
+        server.enqueue(countries())
+        sync()
+        assertEquals(0L, repository.listFetchFailures)
+        server.enqueue(refusal(500, null))
+
+        sync()
+
+        assertEquals(1L, repository.listFetchFailures)
+        assertEquals(ServerSource.DEFAULT_V2, chosen())
+    }
+
+    @Test
     fun `only a non-empty list the screens can read counts as stored`() = runBlocking {
         val coordinator = DefaultServersV2SyncCoordinator(repository)
         val current = File(context.cacheDir, "v2_countries_en.json")

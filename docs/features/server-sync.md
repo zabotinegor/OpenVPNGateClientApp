@@ -158,8 +158,9 @@ Stale persisted values from removed sources (`"DEFAULT"`, `"LEGACY"`, `"CUSTOM"`
   stored list, so the next connection does not force it again for 5 min.
 - A stream opened within 5 min of that forced refresh reads the stored lists and leaves one forced
   catch-up waiting for the end of the interval. It also waits out a wait on the country or server
-  list route, is cancelled with the client, and is dropped when a forced refresh started after the
-  skip has succeeded.
+  list route, is cancelled with the client, and is dropped when a forced refresh of the stream
+  client, started after the skip, has brought the lists up to date. A refresh that stored or stand-in
+  lists answered does not count: the catch-up is then made again, an interval later.
 
 ## Hardprobe Trigger Points
 

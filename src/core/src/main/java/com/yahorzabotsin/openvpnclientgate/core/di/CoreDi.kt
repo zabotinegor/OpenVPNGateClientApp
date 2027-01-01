@@ -245,6 +245,7 @@ val coreModule = module {
 
     single {
         val wait = getOrNull<ServerWait>()
+        val lists = get<ServersV2Repository>()
         SseServerEventsClient(
             okHttpClient = get(),
             syncCoordinator = get(),
@@ -258,7 +259,8 @@ val coreModule = module {
                 ).maxOfOrNull { url ->
                     url.toHttpUrlOrNull()?.let { wait?.remainingMs("GET", it) } ?: 0L
                 } ?: 0L
-            }
+            },
+            listFetchFailures = { lists.listFetchFailures }
         )
     }
 

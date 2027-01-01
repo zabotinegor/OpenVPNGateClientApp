@@ -29,6 +29,8 @@ class SseServerEventsWaitTest {
     private val refreshes = LinkedBlockingQueue<Boolean>()
     private var client: SseServerEventsClient? = null
     private var syncFailure: Exception? = null
+    private var onSync: () -> Unit = {}
+    private var fetchFailures = 0L
     private var now = 0L
 
     private val coordinator = object : ServerSelectionSyncCoordinator {
@@ -38,6 +40,7 @@ class SseServerEventsWaitTest {
             clearCacheBeforeRefresh: Boolean
         ): List<Server> {
             refreshes.add(forceRefresh)
+            onSync()
             syncFailure?.let { throw it }
             return emptyList()
         }
@@ -185,6 +188,7 @@ class SseServerEventsWaitTest {
             syncCoordinator = coordinator,
             sseUrlsProvider = { listOf(server.url("/events").toString()) },
             listWaitRemainingMs = { maxOf(0L, listWaitUntil - now) },
+            listFetchFailures = { fetchFailures },
             random = { 0.0 },
             nowMs = { now },
             sleep = { ms ->
@@ -290,6 +294,73 @@ class SseServerEventsWaitTest {
         longer.elapse(from = 2 * INTERVAL_MS)
 
         assertEquals(true, refreshes.next())
+    }
+
+    /** The sync returns normally, from stored lists, while the server has just asked to wait. */
+    private fun refuseNextSync() {
+        onSync = {
+            fetchFailures++
+            listWaitUntil = now + 2 * INTERVAL_MS
+            onSync = {}
+        }
+    }
+
+    @Test
+    fun `a forced refresh refused meanwhile does not replace the catch-up`() {
+        val opened = waitingClient()
+        openAt(opened, 0L)
+        openAt(opened, 1_000L)
+        val pause = pauses.next()!!
+        refuseNextSync()
+        assertEquals(true, openAt(opened, INTERVAL_MS))
+
+        pause.elapse(from = 1_000L)
+        val rest = pauses.next()!!
+        assertEquals(2 * INTERVAL_MS, rest.first)
+        noRefresh()
+        rest.elapse(from = INTERVAL_MS)
+
+        assertEquals(true, refreshes.next())
+    }
+
+    @Test
+    fun `a refused catch-up waits as asked and is made again`() {
+        val opened = waitingClient()
+        openAt(opened, 0L)
+        openAt(opened, 1_000L)
+        val pause = pauses.next()!!
+        refuseNextSync()
+
+        pause.elapse(from = 1_000L)
+        assertEquals(true, refreshes.next())
+        val again = pauses.next()!!
+        assertEquals(2 * INTERVAL_MS, again.first)
+        noRefresh()
+        again.elapse(from = INTERVAL_MS)
+
+        assertEquals(true, refreshes.next())
+        assertNull(pauses.poll(300, TimeUnit.MILLISECONDS))
+    }
+
+    @Test
+    fun `a catch-up answered by stored lists is made again an interval later`() {
+        val opened = waitingClient()
+        openAt(opened, 0L)
+        openAt(opened, 1_000L)
+        val pause = pauses.next()!!
+        onSync = {
+            fetchFailures++
+            onSync = {}
+        }
+
+        pause.elapse(from = 1_000L)
+        assertEquals(true, refreshes.next())
+        val again = pauses.next()!!
+        assertEquals(INTERVAL_MS, again.first)
+        again.elapse(from = INTERVAL_MS)
+
+        assertEquals(true, refreshes.next())
+        assertNull(pauses.poll(300, TimeUnit.MILLISECONDS))
     }
 
     private companion object {

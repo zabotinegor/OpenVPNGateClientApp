@@ -51,6 +51,7 @@ class SseServerEventsClient(
     internal val urlFailureThreshold: Int = URL_FAILURE_THRESHOLD,
     internal val waitRemainingMs: (String) -> Long = { 0L },
     private val listWaitRemainingMs: () -> Long = { 0L },
+    private val listFetchFailures: () -> Long = { 0L },
     private val random: () -> Double = Random::nextDouble,
     private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
     private val sleep: suspend (Long) -> Unit = { delay(it) }
@@ -107,7 +108,7 @@ class SseServerEventsClient(
     /** Numbers the forced refreshes as they start. */
     private val forcedStarted = AtomicLong(0L)
 
-    /** The number of the latest started forced refresh that succeeded. */
+    /** The number of the latest started forced refresh that brought the lists up to date. */
     private val forcedSucceeded = AtomicLong(0L)
 
     /** [forcedStarted] at the last skipped catch-up; a later success covers it. Guarded by this. */
@@ -371,7 +372,8 @@ class SseServerEventsClient(
 
     /**
      * Forces the skipped refresh once the interval has ended and the server asks for no wait on the
-     * lists. Does nothing when a forced refresh started after the skip has succeeded.
+     * lists, and again an interval later while the lists are not brought up to date. Does nothing
+     * when a forced refresh of this client, started after the skip, has done that.
      */
     private suspend fun catchUpLater() {
         val job = coroutineContext[Job]
@@ -396,7 +398,9 @@ class SseServerEventsClient(
             }
             if (claimed) {
                 AppLog.i(tag, "Catching up on a skipped refresh")
+                val before = forcedSucceeded.get()
                 refreshClaimed(now)
+                if (forcedSucceeded.get() <= before) scheduleCatchUp() // the change is still missed
                 return
             }
             if (delayMs > 0L) sleep(delayMs)
@@ -406,9 +410,13 @@ class SseServerEventsClient(
     /** Executes a server re-fetch; false when it threw. Propagates [CancellationException]. */
     private suspend fun doSync(forceRefresh: Boolean = true): Boolean {
         val number = if (forceRefresh) forcedStarted.incrementAndGet() else 0L
+        val failuresBefore = listFetchFailures()
         return try {
             syncCoordinator.sync(forceRefresh = forceRefresh, cacheOnly = false)
-            if (forceRefresh) forcedSucceeded.updateAndGet { maxOf(it, number) }
+            // A sync returns normally also when stored or stand-in lists answered for the server.
+            if (forceRefresh && listFetchFailures() == failuresBefore) {
+                forcedSucceeded.updateAndGet { maxOf(it, number) }
+            }
             true
         } catch (e: CancellationException) {
             throw e
