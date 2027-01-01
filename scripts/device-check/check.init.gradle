@@ -1,0 +1,13 @@
+// Device check only: a debug mobile app beside the released one. Nothing in the checkout changes.
+def dir = System.getenv("DEVICE_CHECK_DIR")
+allprojects {
+    afterEvaluate { p ->
+        if (p.path != ":mobile") return
+        def debug = p.android.buildTypes.getByName("debug")
+        debug.applicationIdSuffix = ".check"
+        debug.resValue("string", "app_name", "VPN CHECK")
+        def set = p.android.sourceSets.getByName("debug")
+        set.res.srcDir("$dir/res")
+        set.manifest.srcFile("$dir/AndroidManifest.xml")
+    }
+}
