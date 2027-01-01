@@ -1,42 +1,27 @@
+# This branch only: one debug APK for a check on a device. Never merged.
 name: PR Build Check
 
 on:
-  # Called by ci-pr.yml so the PR gets one build run and one CI Gate status.
-  workflow_call:
   workflow_dispatch:
 
 permissions:
-  actions: read
   contents: read
-  pull-requests: write
 
 jobs:
   build:
-    name: Build Debug APKs
+    name: Build device check APK
     runs-on: ubuntu-latest
     env:
-      ORG_GRADLE_PROJECT_PRIMARY_SERVERS_URL: ${{ vars.PRIMARY_SERVERS_URL }}
-      ORG_GRADLE_PROJECT_FALLBACK_SERVERS_URL: ${{ vars.FALLBACK_SERVERS_URL }}
+      ORG_GRADLE_PROJECT_PRIMARY_SERVERS_URL: https://localhost:8443/
+      ORG_GRADLE_PROJECT_FALLBACK_SERVERS_URL: https://localhost:8443/vpngate.csv
       GRADLE_OPTS: -Xmx5120m -XX:MaxMetaspaceSize=1024m -Dfile.encoding=UTF-8 -Dorg.gradle.workers.max=2
 
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
         with:
-          fetch-depth: 0
           submodules: false
-          # Do not leave a token in the checkout's git config while PR code runs.
           persist-credentials: false
-          ref: ${{ github.event.pull_request.head.sha }}
-
-      - name: Refuse unvalidated media pointer changes
-        if: github.event_name == 'pull_request'
-        env:
-          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          REPO_TOKEN: ${{ github.token }}
-        run: python3 -I scripts/ci/guard_media_change.py
 
       - name: Initialize submodules without private media
         shell: bash
@@ -45,31 +30,10 @@ jobs:
           git submodule update --init --recursive -- src/external/OpenVPNEngine
           python3 -I scripts/ci/placeholder_media.py .
 
-      - name: Set build metadata
-        id: build_meta
-        run: |
-          SHORT_SHA="$(git rev-parse --short=7 HEAD)"
-          echo "SHORT_SHA=${SHORT_SHA}" >> "$GITHUB_ENV"
-          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
-
-      - name: Validate dependency inventory and CI Gate contract tests
-        shell: bash
-        run: python3 -m unittest discover -s scripts/ci/tests -p 'test_*.py' -v
-
-      - name: Check endpoint scripts and configuration
-        shell: bash
-        run: |
-          bash .github/ci/tests/ci-endpoint-scripts.test.sh
-          bash .github/ci/validate-production-endpoints.sh --mode warn
-        env:
-          PRIMARY_SERVERS_URL: ${{ vars.PRIMARY_SERVERS_URL }}
-          FALLBACK_SERVERS_URL: ${{ vars.FALLBACK_SERVERS_URL }}
-
       - name: Install swig
         run: |
           sudo apt-get update
           sudo apt-get install -y swig
-          swig -version
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -84,15 +48,7 @@ jobs:
           packages: 'platform-tools'
 
       - name: Install Android SDK packages
-        env:
-          ANDROID_SDK_ROOT: ${{ env.ANDROID_SDK_ROOT }}
         run: |
-          # openVpnEngine submodule requires compileSdk/targetSdk 37, but the CI runner's
-          # bundled sdkmanager cannot resolve "platforms;android-37" (it ships only under
-          # minor-versioned IDs like android-37.0, and this runner's manifest doesn't list
-          # it yet) - see docs/guides/troubleshooting.md "CI's bundled sdkmanager cannot
-          # resolve platforms;android-37 even though Gradle can". Do not add it here;
-          # Gradle/AGP's own SDK auto-download resolves platform 37 mid-build instead.
           sdkmanager --sdk_root="${ANDROID_SDK_ROOT}" \
             "platform-tools" \
             "platforms;android-36" \
@@ -105,178 +61,38 @@ jobs:
         uses: gradle/actions/setup-gradle@v3
         with:
           gradle-version: wrapper
-          # PR runs use read-only cache for build cache layer to reduce storage growth (AC-3.1)
-          # Note: dependency caching still enabled via setup-java; build cache writes disabled only
           cache-read-only: true
 
-      - name: Make gradlew executable
-        run: chmod +x gradlew
-        working-directory: ./src
-
-      - name: Run Unit Tests (app)
-        run: ./gradlew --no-daemon --max-workers=2 testDebugUnitTestApp --stacktrace
-        working-directory: ./src
-
-      - name: Upload Unit Test Reports
-        # Only upload on failure to reduce storage (AC-2.2); keep 5 days for PR debugging (AC-1.2)
-        if: failure()
-        uses: actions/upload-artifact@v4
-        with:
-          name: unit-test-report
-          path: |
-            src/**/build/reports/tests/testDebugUnitTest/**
-            src/**/build/test-results/testDebugUnitTest/**
-          retention-days: 5
-
-      - name: Build Debug APKs (mobile + tv)
-        # Only builds if tests passed (workflow stops on test failure to save resources and storage)
-        run: ./gradlew --no-daemon --max-workers=2 :mobile:assembleDebug :tv:assembleDebug --stacktrace
-        working-directory: ./src
-
-      - name: Build Release APKs (test build, signs requests with the public test key)
-        # The published test key of the request signing contract, not a secret. A release never accepts it.
-        env:
-          APP_SIGNING_KEY: AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=
-          APP_SIGNING_KEY_ID: test-1
-          APP_SIGNING_REQUIRED: 'true'
-        run: ./gradlew --no-daemon --max-workers=2 assembleReleaseApp --stacktrace
-        working-directory: ./src
-
-      # A build that passes may still have lost the signing code to the shrinker: look into the APKs.
-      - name: Check request signing survived minification
+      - name: Build the debug APK that installs beside the released app
+        shell: bash
         run: |
           set -euo pipefail
-          for app in mobile tv; do
-            apks=(src/$app/build/outputs/apk/release/*.apk)
-            dex="$RUNNER_TEMP/$app.dex"
-            unzip -p "${apks[0]}" 'classes*.dex' > "$dex"
-            for text in X-App-Key X-App-Build X-App-Time X-App-Sign X-App-Device-Token X-App-Device-Sign \
-              HmacSHA256 SHA256withECDSA test-1 AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=; do
-              grep -qaF -- "$text" "$dex" || { echo "::error::$app release APK lacks '$text'"; exit 1; }
-            done
-            echo "$app: request signing is in the minified APK"
-            rm "$dex"
-          done
+          export DEVICE_CHECK_DIR="$GITHUB_WORKSPACE/scripts/device-check"
+          test -s "$DEVICE_CHECK_DIR/res/raw/check_ca.pem"
+          chmod +x gradlew
+          ./gradlew --no-daemon --max-workers=2 :mobile:assembleDebug \
+            --init-script "$DEVICE_CHECK_DIR/check.init.gradle" --stacktrace
+        working-directory: ./src
 
-      # Lets the minified build be tried on a device. The key is made here, used once and never
-      # stored, so these APKs cannot update or be updated by any other build.
-      - name: Sign release APKs with a throwaway key (test builds)
+      - name: Check the package name and the server addresses
+        shell: bash
         run: |
           set -euo pipefail
-          pass="$(openssl rand -hex 16)"
-          keytool -genkeypair -keystore "$RUNNER_TEMP/throwaway.p12" -storetype PKCS12 -storepass "$pass" \
-            -alias throwaway -keyalg RSA -keysize 2048 -validity 7 -dname "CN=throwaway test build"
-          apksigner="$(ls "$ANDROID_SDK_ROOT"/build-tools/*/apksigner | sort -V | tail -n 1)"
-          for app in mobile tv; do
-            mkdir -p "$RUNNER_TEMP/test-apks/$app"
-            for apk in src/$app/build/outputs/apk/release/*.apk; do
-              "$apksigner" sign --ks "$RUNNER_TEMP/throwaway.p12" --ks-pass "pass:$pass" \
-                --out "$RUNNER_TEMP/test-apks/$app/$(basename "$apk" -unsigned.apk)_${SHORT_SHA}_test-signed.apk" "$apk"
-            done
-          done
-          rm "$RUNNER_TEMP/throwaway.p12"
+          apk=(src/mobile/build/outputs/apk/debug/*.apk)
+          aapt2="$(ls "$ANDROID_SDK_ROOT"/build-tools/*/aapt2 | sort -V | tail -n 1)"
+          "$aapt2" dump badging "${apk[0]}" > "$RUNNER_TEMP/badging.txt"
+          grep -E "^package: name='[a-z.]+\.check'" "$RUNNER_TEMP/badging.txt"
+          config="$(find src/core/build/generated -name BuildConfig.java -path '*debug*' | head -n 1)"
+          grep -F 'PRIMARY_SERVERS_URL = "https://localhost:8443/";' "$config"
+          grep -F 'FALLBACK_SERVERS_URL = "https://localhost:8443/vpngate.csv";' "$config"
+          unzip -p "${apk[0]}" 'classes*.dex' > "$RUNNER_TEMP/all.dex"
+          grep -qaF 'https://localhost:8443/vpngate.csv' "$RUNNER_TEMP/all.dex"
+          sha256sum "${apk[0]}"
 
-      - name: Rename APKs with commit SHA
-        run: |
-          set -e
-          for apk in src/mobile/build/outputs/apk/debug/*.apk; do
-            [ -e "$apk" ] || continue
-            base="$(basename "$apk" .apk)"
-            mv "$apk" "$(dirname "$apk")/${base}_${SHORT_SHA}.apk"
-          done
-          for apk in src/tv/build/outputs/apk/debug/*.apk; do
-            [ -e "$apk" ] || continue
-            base="$(basename "$apk" .apk)"
-            mv "$apk" "$(dirname "$apk")/${base}_${SHORT_SHA}.apk"
-          done
-
-      - name: Upload Debug APK (mobile)
-        # Keep mobile APK for reviewers (AC-2.3); short 3-day retention (AC-1.3)
-        if: always()
+      - name: Upload the APK
         uses: actions/upload-artifact@v4
         with:
-          name: apk-mobile-debug_${{ steps.build_meta.outputs.short_sha }}
+          name: apk-mobile-device-check
           path: src/mobile/build/outputs/apk/debug/*.apk
-          if-no-files-found: warn
-          retention-days: 3
-
-      - name: Upload Debug APK (tv)
-        # Optional TV artifact with short retention (AC-1.3, AC-2.4)
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: apk-tv-debug_${{ steps.build_meta.outputs.short_sha }}
-          path: src/tv/build/outputs/apk/debug/*.apk
-          if-no-files-found: warn
-          retention-days: 3
-
-      - name: Upload test-signed release APK (mobile)
-        uses: actions/upload-artifact@v4
-        with:
-          name: apk-mobile-release-test-signed_${{ steps.build_meta.outputs.short_sha }}
-          path: ${{ runner.temp }}/test-apks/mobile/*.apk
           if-no-files-found: error
           retention-days: 3
-
-      - name: Upload test-signed release APK (tv)
-        uses: actions/upload-artifact@v4
-        with:
-          name: apk-tv-release-test-signed_${{ steps.build_meta.outputs.short_sha }}
-          path: ${{ runner.temp }}/test-apks/tv/*.apk
-          if-no-files-found: error
-          retention-days: 3
-
-      - name: Comment PR with APK links
-        if: always()
-        uses: actions/github-script@v7
-        with:
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-          script: |
-            const pr = context.payload.pull_request;
-            if (!pr) {
-              core.info('No pull_request context. Skipping comment.');
-              return;
-            }
-            const { owner, repo } = context.repo;
-            const runId = context.runId;
-            const sha = pr.head?.sha || context.sha;
-            const shortSha = sha.substring(0, 7);
-
-            const commitResp = await github.rest.repos.getCommit({
-              owner,
-              repo,
-              ref: sha,
-            });
-            const commitTitle =
-              commitResp?.data?.commit?.message?.split('\n')[0] || 'unknown';
-
-            const artifactsResp = await github.rest.actions.listWorkflowRunArtifacts({
-              owner,
-              repo,
-              run_id: runId,
-            });
-            const artifacts = artifactsResp.data.artifacts || [];
-            const byName = (name) => artifacts.find((a) => a.name === name);
-            const mobile = byName(`apk-mobile-debug_${shortSha}`);
-            const tv = byName(`apk-tv-debug_${shortSha}`);
-
-            const toLink = (artifact) =>
-              artifact
-                ? `[${artifact.name}](https://github.com/${owner}/${repo}/actions/runs/${runId}/artifacts/${artifact.id})`
-                : '_not found_';
-
-            const body = [
-              `Build artifacts for commit \`${sha}\` (${commitTitle}):`,
-              `- Mobile APK: ${toLink(mobile)}`,
-              `- TV APK: ${toLink(tv)}`,
-              `- Mobile release APK (test-signed): ${toLink(byName(`apk-mobile-release-test-signed_${shortSha}`))}`,
-              `- TV release APK (test-signed): ${toLink(byName(`apk-tv-release-test-signed_${shortSha}`))}`,
-              `Run: https://github.com/${owner}/${repo}/actions/runs/${runId}`,
-            ].join('\n');
-
-            await github.rest.issues.createComment({
-              owner,
-              repo,
-              issue_number: pr.number,
-              body,
-            });
