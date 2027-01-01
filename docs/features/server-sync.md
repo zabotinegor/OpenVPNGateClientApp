@@ -140,11 +140,12 @@ Stale persisted values from removed sources (`"DEFAULT"`, `"LEGACY"`, `"CUSTOM"`
   the request, the two steps of a device exchange and one repeat.
 - A 429 or 503 on the country list, with or without `Retry-After`, keeps the stored lists (any
   language, or a stored selection of this source): no VPN Gate fallback.
-- With nothing stored, VPN Gate stands in: its lists are shown, but it is **not** saved as the server
-  source (`UserSettingsStore.shownSource` differs from the chosen `serverSource`, which Settings keeps
-  showing). The stand-in is held in memory only. It ends when a sync reaches the server again, when
-  the user picks a source, or with the process; the next sync asks the server once the wait is over.
-  A cache-only sync leaves it as it is.
+- With nothing stored, VPN Gate stands in: its lists are shown and read, but it is **not** saved as the
+  server source (`UserSettingsStore.shownSource` differs from the chosen `serverSource`, which Settings
+  keeps showing). That a stand-in is shown is stored apart from the chosen source, so it holds after a
+  restart. It ends when a sync that asks the server succeeds, or when the user picks a source. A later
+  failure or a cache-only sync does not end it. Screens already open keep working with the rows they
+  loaded.
 - For every other failure the fallback is unchanged, including saving VPN Gate as the source.
 - The update check does not try the older route after a 429 or 503.
 - The periodic refresh waits about 10 s and then 20 s (jittered) between its attempts.

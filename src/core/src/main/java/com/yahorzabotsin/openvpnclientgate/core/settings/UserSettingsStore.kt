@@ -48,19 +48,23 @@ object UserSettingsStore {
     private fun prefs(ctx: Context): SharedPreferences =
         ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    // Not stored: it must never outlive the process or replace the chosen source.
-    @Volatile
-    private var standInShown = false
+    // Kept apart from the chosen source, which it never replaces.
+    private const val KEY_STAND_IN_SHOWN = "stand_in_source_shown"
 
     /** VPN Gate lists stand in, for now, for a primary server that asked to wait. */
-    fun showStandInSource(shown: Boolean) {
-        standInShown = shown
+    fun showStandInSource(ctx: Context, shown: Boolean) {
+        val p = prefs(ctx)
+        if (p.getBoolean(KEY_STAND_IN_SHOWN, false) != shown) {
+            p.edit().putBoolean(KEY_STAND_IN_SHOWN, shown).apply()
+        }
     }
 
     /** The source whose lists the screens show; [UserSettings.serverSource] stays the chosen one. */
     fun shownSource(ctx: Context): ServerSource {
         val chosen = load(ctx).serverSource
-        return if (chosen == ServerSource.DEFAULT_V2 && standInShown) ServerSource.VPNGATE else chosen
+        return if (chosen == ServerSource.DEFAULT_V2 &&
+            prefs(ctx).getBoolean(KEY_STAND_IN_SHOWN, false)
+        ) ServerSource.VPNGATE else chosen
     }
 
     fun load(ctx: Context): UserSettings {
@@ -104,11 +108,11 @@ object UserSettingsStore {
         synchronized(SelectionWriteLock.monitor) {
             ServerSourceEpoch.bump()
             AppLocaleEpoch.bump()
-            standInShown = false
             prefs(ctx).edit()
                 .putString(KEY_LANGUAGE, settings.language.name)
                 .putString(KEY_THEME, settings.theme.name)
                 .putString(KEY_SERVER_SOURCE, settings.serverSource.name)
+                .remove(KEY_STAND_IN_SHOWN)
                 .putLong(KEY_CACHE_TTL_MS, settings.cacheTtlMs.coerceAtLeast(MIN_CACHE_TTL_MS))
                 .putBoolean(KEY_AUTO_SWITCH_WITHIN_COUNTRY, settings.autoSwitchWithinCountry)
                 .putInt(KEY_STATUS_STALL_TIMEOUT_SECONDS, settings.statusStallTimeoutSeconds.coerceAtLeast(MIN_STATUS_STALL_TIMEOUT_SECONDS))
@@ -162,8 +166,10 @@ object UserSettingsStore {
         // advanced epoch and stands down) or wholly after the commit. See [SelectionWriteLock].
         synchronized(SelectionWriteLock.monitor) {
             ServerSourceEpoch.bump()
-            standInShown = false
-            prefs(ctx).edit().putString(KEY_SERVER_SOURCE, source.name).apply()
+            prefs(ctx).edit()
+                .putString(KEY_SERVER_SOURCE, source.name)
+                .remove(KEY_STAND_IN_SHOWN)
+                .apply()
         }
     }
 

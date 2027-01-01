@@ -67,7 +67,8 @@ class DefaultServerSelectionSyncCoordinator(
                     if (e is CancellationException) throw e
                     AppLog.w(tag, "DEFAULT_V2 selected country sync failed after country list refresh", e)
                 }
-                UserSettingsStore.showStandInSource(false)
+                // The server answered, or its lists are stored. A cache-only sync did not ask it.
+                if (!cacheOnly) UserSettingsStore.showStandInSource(appContext, false)
                 return emptyList()
             } catch (e: CancellationException) {
                 throw e
@@ -77,7 +78,7 @@ class DefaultServerSelectionSyncCoordinator(
                 val askedToWait = e.isLoadRefusal()
                 if (askedToWait && serversV2SyncCoordinator.hasStoredList(appContext)) {
                     AppLog.w(tag, "DEFAULT_V2 sync refused for now; keeping the stored lists", e)
-                    UserSettingsStore.showStandInSource(false)
+                    UserSettingsStore.showStandInSource(appContext, false)
                     return emptyList()
                 }
                 AppLog.w(tag, "DEFAULT_V2 sync failed; falling back directly to VPN Gate", e)
@@ -99,9 +100,9 @@ class DefaultServerSelectionSyncCoordinator(
                 )
                 val servers = fallbackResult.servers
 
-                // A cache-only sync did not ask the server, so it changes nothing here.
-                if (!cacheOnly) {
-                    UserSettingsStore.showStandInSource(askedToWait && servers.isNotEmpty())
+                // Only a success or a choice by hand ends a stand-in, not a later failure.
+                if (askedToWait && servers.isNotEmpty()) {
+                    UserSettingsStore.showStandInSource(appContext, true)
                 }
 
                 val persistedSource = UserSettingsStore.load(appContext).serverSource
