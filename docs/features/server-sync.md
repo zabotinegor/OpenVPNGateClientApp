@@ -81,7 +81,7 @@ The coordinator owns this flow:
 At splash, `ServersV2SyncCoordinator` pre-fetches the country list only. Per-country server lists are fetched lazily when the user selects a country in the main screen.
 
 ### Trusted Fallback Chain
-When a shared sync entrypoint runs under `DEFAULT_V2`, the app tries the primary v2 routes first. If that fetch fails, the coordinator falls back directly to `FALLBACK_SERVERS_URL` (VPN Gate CSV). Successful fallback persists `VPNGATE` as the working source, reusing the existing persisted-source behavior for CSV flows. A 429 with stored lists does not fall back: see [Waiting When the Server Asks](#waiting-when-the-server-asks).
+When a shared sync entrypoint runs under `DEFAULT_V2`, the app tries the primary v2 routes first. If that fetch fails, the coordinator falls back directly to `FALLBACK_SERVERS_URL` (VPN Gate CSV). Successful fallback persists `VPNGATE` as the working source, reusing the existing persisted-source behavior for CSV flows. A 429 or 503 is the exception, in both the fallback and the saving: see [Waiting When the Server Asks](#waiting-when-the-server-asks).
 
 ### Components
 - `ServersV2Api` → `ServersV2Repository` → `ServersV2SyncCoordinator`
@@ -138,9 +138,14 @@ Stale persisted values from removed sources (`"DEFAULT"`, `"LEGACY"`, `"CUSTOM"`
   wait that would be longer than 1 h.
 - A repeat after `app_time` or `app_device` respects it too. One call sends at most four requests:
   the request, the two steps of a device exchange and one repeat.
-- A 429 on the country list keeps the stored lists (any language, or a stored selection of this
-  source): no VPN Gate fallback. With nothing stored, and for every other failure, the fallback is
-  unchanged.
+- A 429 or 503 on the country list, with or without `Retry-After`, keeps the stored lists (any
+  language, or a stored selection of this source): no VPN Gate fallback.
+- With nothing stored, VPN Gate stands in: its lists are shown, but it is **not** saved as the server
+  source (`UserSettingsStore.shownSource` differs from the chosen `serverSource`, which Settings keeps
+  showing). The stand-in is held in memory only. It ends when a sync reaches the server again, when
+  the user picks a source, or with the process; the next sync asks the server once the wait is over.
+  A cache-only sync leaves it as it is.
+- For every other failure the fallback is unchanged, including saving VPN Gate as the source.
 - The update check does not try the older route after a 429 or 503.
 - The periodic refresh waits about 10 s and then 20 s (jittered) between its attempts.
 - The v2 list routes are cached with their `ETag` (20 MB in the cache directory). Every call still

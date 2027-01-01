@@ -128,7 +128,7 @@ class DefaultCountryServersInteractor(
         countryCode: String?,
         cacheOnly: Boolean
     ): List<Server> {
-        val source = UserSettingsStore.load(appContext).serverSource
+        val source = UserSettingsStore.shownSource(appContext)
         if (source == ServerSource.DEFAULT_V2) {
             return getServersForCountryV2(countryName, countryCode, cacheOnly)
         }
@@ -191,7 +191,7 @@ class DefaultCountryServersInteractor(
         cacheOnly: Boolean,
         pagingSessionId: String
     ): CountryServersPage {
-        val source = UserSettingsStore.load(appContext).serverSource
+        val source = UserSettingsStore.shownSource(appContext)
         if (source != ServerSource.DEFAULT_V2) {
             // Out of scope for lazy loading (VPN Gate/legacy source): always the full list in
             // one shot.
@@ -278,7 +278,7 @@ class DefaultCountryServersInteractor(
     ): ServerSelectionResult {
         if (servers.isEmpty()) throw IOException("No servers available for $countryName")
 
-        val source = UserSettingsStore.load(appContext).serverSource
+        val source = UserSettingsStore.shownSource(appContext)
         val resolvedServers: List<Server>
         if (source == ServerSource.DEFAULT_V2) {
             // configData is already embedded in the server from v2 API — no loadConfigs() call

@@ -152,7 +152,7 @@ class ListRefusalTest {
     @Test
     fun `any other failure without a list for this language falls back as before`() {
         File(context.cacheDir, "v2_countries_ru.json").writeText("[]")
-        for (status in listOf(500, 503)) {
+        for (status in listOf(500, 502)) {
             server.enqueue(refusal(status))
             runCatching { sync() }
         }

@@ -48,6 +48,21 @@ object UserSettingsStore {
     private fun prefs(ctx: Context): SharedPreferences =
         ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
+    // Not stored: it must never outlive the process or replace the chosen source.
+    @Volatile
+    private var standInShown = false
+
+    /** VPN Gate lists stand in, for now, for a primary server that asked to wait. */
+    fun showStandInSource(shown: Boolean) {
+        standInShown = shown
+    }
+
+    /** The source whose lists the screens show; [UserSettings.serverSource] stays the chosen one. */
+    fun shownSource(ctx: Context): ServerSource {
+        val chosen = load(ctx).serverSource
+        return if (chosen == ServerSource.DEFAULT_V2 && standInShown) ServerSource.VPNGATE else chosen
+    }
+
     fun load(ctx: Context): UserSettings {
         val p = prefs(ctx)
         val language = LanguageOption.values()
@@ -89,6 +104,7 @@ object UserSettingsStore {
         synchronized(SelectionWriteLock.monitor) {
             ServerSourceEpoch.bump()
             AppLocaleEpoch.bump()
+            standInShown = false
             prefs(ctx).edit()
                 .putString(KEY_LANGUAGE, settings.language.name)
                 .putString(KEY_THEME, settings.theme.name)
@@ -146,6 +162,7 @@ object UserSettingsStore {
         // advanced epoch and stands down) or wholly after the commit. See [SelectionWriteLock].
         synchronized(SelectionWriteLock.monitor) {
             ServerSourceEpoch.bump()
+            standInShown = false
             prefs(ctx).edit().putString(KEY_SERVER_SOURCE, source.name).apply()
         }
     }
