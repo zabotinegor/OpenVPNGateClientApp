@@ -130,13 +130,14 @@ class ListRefusalTest {
     }
 
     @Test
-    fun `a 429 with a list stored in another language does not fall back`() {
-        File(context.cacheDir, "v2_countries_ru.json").writeText("[]")
+    fun `a 429 with a list stored only in another language falls back and saves nothing`() {
+        File(context.cacheDir, "v2_countries_ru.json")
+            .writeText("""[{"code":"JP","name":"Japan","serverCount":1}]""")
         server.enqueue(refusal(429))
 
-        sync()
+        runCatching { sync() }
 
-        assertEquals(0, fallbackCalls)
+        assertEquals(1, fallbackCalls)
         assertEquals(ServerSource.DEFAULT_V2, storedSource())
     }
 
@@ -161,13 +162,13 @@ class ListRefusalTest {
     }
 
     @Test
-    fun `a 429 with only a stored selection of this source does not fall back`() {
+    fun `a 429 with only a stored selection falls back as no screen can list countries`() {
         SelectedCountryStore.saveSelection(context, "Japan", listOf(selected(id = 7)))
         server.enqueue(refusal(429))
 
-        sync()
+        runCatching { sync() }
 
-        assertEquals(0, fallbackCalls)
+        assertEquals(1, fallbackCalls)
         assertEquals(ServerSource.DEFAULT_V2, storedSource())
     }
 
