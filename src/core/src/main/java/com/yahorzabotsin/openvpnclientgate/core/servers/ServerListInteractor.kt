@@ -23,7 +23,7 @@ class DefaultServerListInteractor(
 ) : ServerListInteractor {
 
     override fun isDefaultV2Source(): Boolean =
-        UserSettingsStore.load(appContext).serverSource == ServerSource.DEFAULT_V2
+        UserSettingsStore.shownSource(appContext) == ServerSource.DEFAULT_V2
 
     override suspend fun getServers(forceRefresh: Boolean, cacheOnly: Boolean): List<Server> =
         serverRepository.getServers(appContext, forceRefresh, cacheOnly)

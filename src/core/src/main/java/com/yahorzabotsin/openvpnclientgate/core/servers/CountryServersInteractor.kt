@@ -128,7 +128,7 @@ class DefaultCountryServersInteractor(
         countryCode: String?,
         cacheOnly: Boolean
     ): List<Server> {
-        val source = UserSettingsStore.load(appContext).serverSource
+        val source = UserSettingsStore.shownSource(appContext)
         if (source == ServerSource.DEFAULT_V2) {
             return getServersForCountryV2(countryName, countryCode, cacheOnly)
         }
@@ -191,7 +191,7 @@ class DefaultCountryServersInteractor(
         cacheOnly: Boolean,
         pagingSessionId: String
     ): CountryServersPage {
-        val source = UserSettingsStore.load(appContext).serverSource
+        val source = UserSettingsStore.shownSource(appContext)
         if (source != ServerSource.DEFAULT_V2) {
             // Out of scope for lazy loading (VPN Gate/legacy source): always the full list in
             // one shot.
@@ -278,9 +278,11 @@ class DefaultCountryServersInteractor(
     ): ServerSelectionResult {
         if (servers.isEmpty()) throw IOException("No servers available for $countryName")
 
-        val source = UserSettingsStore.load(appContext).serverSource
+        // Decided by the rows on screen, as the source shown can change while they are: v2 rows
+        // carry their config, VPN Gate rows load it on selection.
+        val configsEmbedded = servers.all { it.configData.isNotBlank() }
         val resolvedServers: List<Server>
-        if (source == ServerSource.DEFAULT_V2) {
+        if (configsEmbedded) {
             // configData is already embedded in the server from v2 API — no loadConfigs() call
             resolvedServers = servers
             // Every selection supersedes any still-running backfill for the same country --
@@ -300,7 +302,7 @@ class DefaultCountryServersInteractor(
         }
 
         SelectedCountryStore.saveSelection(appContext, countryName, resolvedServers)
-        if (source == ServerSource.DEFAULT_V2 && hasMorePages) {
+        if (configsEmbedded && hasMorePages) {
             // Backfill the remaining pages silently in the
             // background so the auto-switch candidate pool completes shortly after selection,
             // without making the user's connect action wait on it.

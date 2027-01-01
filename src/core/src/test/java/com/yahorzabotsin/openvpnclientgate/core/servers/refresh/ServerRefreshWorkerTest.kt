@@ -95,6 +95,8 @@ class ServerRefreshWorkerTest {
         // VPNGATE resolves to a single URL (ApiConstants.FALLBACK_SERVERS_URL), so each attempt
         // makes exactly one request (no secondary-URL retry within an attempt).
         assertEquals(ServerRefreshWorker.DEFAULT_ADDITIONAL_RETRY_COUNT + 1, api.callCount)
+        // No repeat at once: a growing wait comes before each.
+        assertEquals(listOf(5_000L, 10_000L), waits)
     }
 
     @Test
@@ -193,10 +195,16 @@ class ServerRefreshWorkerTest {
         override suspend fun clearCaches(context: Context) = Unit
     }
 
+    private val waits = mutableListOf<Long>()
+
     private fun createWorker(inputData: Data = Data.EMPTY): ServerRefreshWorker {
         return TestListenableWorkerBuilder<ServerRefreshWorker>(context)
             .setInputData(inputData)
             .build()
+            .also { worker ->
+                worker.sleep = { waits += it }
+                worker.random = { 0.0 }
+            }
     }
 
     private fun clearServerState() {

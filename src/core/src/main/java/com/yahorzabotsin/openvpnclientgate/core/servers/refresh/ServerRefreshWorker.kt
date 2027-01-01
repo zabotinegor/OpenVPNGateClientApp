@@ -5,14 +5,20 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.yahorzabotsin.openvpnclientgate.core.logging.AppLog
+import com.yahorzabotsin.openvpnclientgate.core.net.Backoff
 import com.yahorzabotsin.openvpnclientgate.core.servers.ServerSelectionSyncCoordinator
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import org.koin.core.context.GlobalContext
+import kotlin.random.Random
 
 class ServerRefreshWorker(
     appContext: Context,
     params: WorkerParameters
 ) : CoroutineWorker(appContext, params) {
+
+    internal var sleep: suspend (Long) -> Unit = { delay(it) }
+    internal var random: () -> Double = Random::nextDouble
 
     override suspend fun doWork(): Result {
         val serverSyncCoordinator = runCatching {
@@ -47,6 +53,7 @@ class ServerRefreshWorker(
                         "Periodic server refresh attempt ${attemptIndex + 1}/$attempts failed, retrying",
                         e
                     )
+                    sleep(Backoff.delayMs(attemptIndex + 1, RETRY_BASE_MS, RETRY_CAP_MS, random))
                 }
             }
         }
@@ -63,6 +70,8 @@ class ServerRefreshWorker(
         private val TAG = com.yahorzabotsin.openvpnclientgate.core.logging.LogTags.APP + ':' + "ServerRefreshWorker"
         const val KEY_ADDITIONAL_RETRY_COUNT = "server_refresh_additional_retry_count"
         const val DEFAULT_ADDITIONAL_RETRY_COUNT = 2
+        internal const val RETRY_BASE_MS = 10_000L
+        internal const val RETRY_CAP_MS = 60_000L
 
         fun retryInputData(additionalRetryCount: Int) =
             workDataOf(KEY_ADDITIONAL_RETRY_COUNT to additionalRetryCount)

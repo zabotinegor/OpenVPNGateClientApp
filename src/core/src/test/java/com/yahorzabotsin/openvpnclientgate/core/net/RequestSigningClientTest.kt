@@ -65,6 +65,19 @@ class RequestSigningClientTest {
     private fun RecordedRequest.appHeaders() = headers.names().filter { it.startsWith("X-App-") }
 
     @Test
+    fun `after a clock repeat that is told to wait nothing more is sent`() {
+        val wait = ServerWait(primary.url("/"), InMemoryServerWaitStore()) { deviceTimeMs }
+        val waiting = client().newBuilder().addServerWait(wait).build()
+        primary.enqueue(problem("app_time", date = "Thu, 01 Jan 2026 01:00:00 GMT"))
+        primary.enqueue(MockResponse().setResponseCode(429).setHeader("Retry-After", "30"))
+        val request = Request.Builder().url(primary.url("/a")).build()
+
+        assertEquals(429, waiting.newCall(request).execute().use { it.code })
+        assertEquals(429, waiting.newCall(request).execute().use { it.code })
+        assertEquals(2, primary.requestCount)
+    }
+
+    @Test
     fun `request to the primary server is signed over the wire path`() {
         primary.enqueue(MockResponse())
         get(primary.url("/api/v2/servers?countryCode=JP&page=1")).close()

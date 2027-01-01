@@ -146,6 +146,21 @@ class ProbeRequestWorkerTest {
         }
     }
 
+    @Test
+    fun `only a repeated attempt waits a random moment first`() = runBlocking {
+        startKoinWithApi(FakeProbeApi(statusCode = 429))
+        val waits = mutableListOf<Long>()
+
+        for (attempt in 0..2) {
+            val worker = buildWorker(serverId = 8, attempt = attempt)
+            worker.sleep = { waits += it }
+            worker.random = { 0.5 }
+            worker.doWork()
+        }
+
+        assertEquals(List(2) { ProbeRequestWorker.RETRY_JITTER_MS / 2 }, waits)
+    }
+
     // CancellationException must propagate — must not be swallowed by generic catch(Exception)
     @Test(expected = CancellationException::class)
     fun `doWork rethrows CancellationException`() = runBlocking {
