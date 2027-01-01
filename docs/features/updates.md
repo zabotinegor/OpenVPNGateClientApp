@@ -103,6 +103,9 @@ cache is per-locale, so switching language re-fetches rather than showing stale 
 
 ## Trust boundary
 
+The release workflows publish the message of the released commit as the notes. `.github/ci/release-notes.sh` leaves out the
+signature lines that tools append to commits, so the message has to be written for users.
+
 **Update checks and release notes always use routes derived from `PRIMARY_SERVERS_URL`.**
 `FALLBACK_SERVERS_URL` is never trusted as an update host — it is a third-party VPN Gate CSV
 endpoint, and treating it as a source of installable binaries would be a supply-chain problem. This
