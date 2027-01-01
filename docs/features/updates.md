@@ -101,6 +101,9 @@ The response is Markdown. It is rendered with commonmark via
 `ui/common/navigation/MarkdownRenderer`, presented through `TemplatePage` / `WebViewActivity`. The
 cache is per-locale, so switching language re-fetches rather than showing stale translated notes.
 
+The release workflows publish the message of the released commit as the notes. `.github/ci/release-notes.sh` leaves out the
+signature lines that tools append to commits, so the message has to be written for users.
+
 ## Trust boundary
 
 **Update checks and release notes always use routes derived from `PRIMARY_SERVERS_URL`.**

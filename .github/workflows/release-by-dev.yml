@@ -182,7 +182,7 @@ jobs:
           FINAL_TAG="v${VERSION}-beta.${BETA_NUM}-auto(${BUILD_NUMBER})"
           APP_VERSION="${VERSION}-beta.${BETA_NUM}"
 
-          LAST_COMMIT_MSG=$(git log -1 --pretty=%B)
+          LAST_COMMIT_MSG=$(bash .github/ci/release-notes.sh)
           if [[ -n "$BETA_TAG" ]]; then
             COMPARE_URL="https://github.com/${GITHUB_REPOSITORY}/compare/${BETA_TAG}...${FINAL_TAG}"
           else

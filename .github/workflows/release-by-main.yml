@@ -182,7 +182,7 @@ jobs:
           LAST_USED_BUILD=${LAST_USED_BUILD:-0}
           BUILD_NUMBER=$((LAST_USED_BUILD + 1))
           TAG="v${VERSION}-auto(${BUILD_NUMBER})"
-          LAST_COMMIT_MSG=$(git log -1 --pretty=%B)
+          LAST_COMMIT_MSG=$(bash .github/ci/release-notes.sh)
           echo "==> App version: $VERSION"
           echo "==> Git tag: $TAG"
           echo "==> App versionCode: ${BUILD_NUMBER}"
