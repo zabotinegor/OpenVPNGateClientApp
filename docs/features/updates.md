@@ -22,6 +22,9 @@ GET /api/v2/versions/check-update
 GET /api/v1/versions/check-update
 ```
 
+After a 429 or 503 the older route is not tried: see
+[Waiting When the Server Asks](server-sync.md#waiting-when-the-server-asks).
+
 Query parameters: `platform`, `releaseType`, `currentBuild`, `locale`. `releaseType` comes from the
 `APP_RELEASE_TYPE` build field (`release` or `beta`), so a beta build asks a different question than a
 release build — see [../reference/build-config.md](../reference/build-config.md).

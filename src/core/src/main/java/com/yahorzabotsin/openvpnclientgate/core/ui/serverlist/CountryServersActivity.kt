@@ -122,7 +122,7 @@ class CountryServersActivity : AppCompatActivity() {
         contentBinding.progressBar.isVisible = state.isLoading
         contentBinding.serversRecyclerView.isVisible = !state.isLoading
         state.countryName?.let { templateBinding.toolbarTitle.text = it }
-        val isDefaultV2Source = UserSettingsStore.load(this).serverSource == ServerSource.DEFAULT_V2
+        val isDefaultV2Source = UserSettingsStore.shownSource(this) == ServerSource.DEFAULT_V2
 
         if (adapter == null || lastRenderedDefaultV2Source != isDefaultV2Source) {
             lastRenderedItems = state.items

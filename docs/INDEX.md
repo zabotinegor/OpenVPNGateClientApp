@@ -24,7 +24,7 @@ Current behaviour, not change history.
 | [features/vpn-connection.md](features/vpn-connection.md) | Engine integration, the two-process/AIDL boundary, the six connection states and their transitions |
 | [features/connection-recovery.md](features/connection-recovery.md) | Connected-state watchdog, auto-switch within country, engine NONETWORK hold ("Waiting for network", underlying-network monitor), stop/teardown retry — and what bounds each of them |
 | [features/pause-resume.md](features/pause-resume.md) | Pause/Resume/Stop UI phases and the invariants that must hold |
-| [features/server-sync.md](features/server-sync.md) | Server-list sync triggers, fallback chain, lazy loading, hardprobe trigger points (canonical), SSE push |
+| [features/server-sync.md](features/server-sync.md) | Server-list sync triggers, fallback chain, lazy loading, hardprobe trigger points (canonical), SSE push, waiting on 429/503 |
 | [features/favorites.md](features/favorites.md) | Favorites data layer, case-normalization boundary, mobile and TV interaction patterns, visual framing |
 | [features/server-selection.md](features/server-selection.md) | Persisted country/server choice, version signal, bootstrap, relocalization on language change |
 | [features/dns.md](features/dns.md) | DNS provider override — the eight options and how they reach the tunnel |

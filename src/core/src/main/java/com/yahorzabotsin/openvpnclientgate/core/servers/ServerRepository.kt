@@ -189,7 +189,9 @@ class ServerRepository(
         settingsOverride: UserSettings? = null
     ): GetServersResult =
         withContext(Dispatchers.IO) {
-            val settings = settingsOverride ?: settingsStore.load(context)
+            // While VPN Gate stands in, reads of this repository are reads of VPN Gate.
+            val settings = settingsOverride
+                ?: settingsStore.load(context).copy(serverSource = settingsStore.shownSource(context))
             val urls = settingsStore.resolveServerUrls(settings)
 
             if (urls.isEmpty()) {

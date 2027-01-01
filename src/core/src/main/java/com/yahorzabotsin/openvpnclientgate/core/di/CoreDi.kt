@@ -92,13 +92,18 @@ import com.yahorzabotsin.openvpnclientgate.vpn.ConnectivityUnderlyingNetworkMoni
 import com.yahorzabotsin.openvpnclientgate.vpn.UnderlyingNetworkMonitor
 import com.yahorzabotsin.openvpnclientgate.vpn.VpnConnectionStateProvider
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import okhttp3.Cache
 import okhttp3.OkHttpClient
+import java.io.File
 import android.content.Context
 import androidx.core.content.pm.PackageInfoCompat
 import com.yahorzabotsin.openvpnclientgate.core.BuildConfig
 import com.yahorzabotsin.openvpnclientgate.core.PrimaryDomainRoutes
 import com.yahorzabotsin.openvpnclientgate.core.net.AppRequestSigner
+import com.yahorzabotsin.openvpnclientgate.core.net.PreferencesServerWaitStore
 import com.yahorzabotsin.openvpnclientgate.core.net.ServerClock
+import com.yahorzabotsin.openvpnclientgate.core.net.ServerWait
+import com.yahorzabotsin.openvpnclientgate.core.net.addServerWait
 import com.yahorzabotsin.openvpnclientgate.core.net.addAppRequestSigning
 import com.yahorzabotsin.openvpnclientgate.core.net.device.AndroidKeystoreDeviceKeys
 import com.yahorzabotsin.openvpnclientgate.core.net.device.DeviceAttestation
@@ -112,6 +117,18 @@ import retrofit2.Retrofit
 import retrofit2.converter.gson.GsonConverterFactory
 import retrofit2.converter.scalars.ScalarsConverterFactory
 import java.util.concurrent.TimeUnit
+
+/** Holds the list answers with their validators, to ask for them with `If-None-Match`. */
+private const val LIST_HTTP_CACHE_DIR = "v2_http"
+private const val LIST_HTTP_CACHE_BYTES = 20L * 1024 * 1024
+
+internal fun OkHttpClient.withListCache(cacheDir: File): OkHttpClient = newBuilder()
+    .cache(Cache(File(cacheDir, LIST_HTTP_CACHE_DIR), LIST_HTTP_CACHE_BYTES))
+    .build()
+
+/** After request signing, so that a repeat after a refusal also respects the waits. */
+private fun OkHttpClient.Builder.addConfiguredServerWait(wait: ServerWait?): OkHttpClient.Builder =
+    if (wait == null) this else addServerWait(wait)
 
 /** Without a signing key in the build the client is left as it is. */
 private fun OkHttpClient.Builder.addConfiguredRequestSigning(
@@ -144,12 +161,18 @@ private fun OkHttpClient.Builder.addConfiguredRequestSigning(
 }
 
 val coreModule = module {
+    // Absent without a usable server address: then there is no server of our own to wait for.
+    ApiConstants.PRIMARY_SERVERS_URL.toHttpUrlOrNull()?.let { primary ->
+        single { ServerWait(primary, PreferencesServerWaitStore(androidContext())) }
+    }
+
     single {
         val context = androidContext()
         OkHttpClient.Builder()
             .readTimeout(30, TimeUnit.SECONDS)
             .connectTimeout(30, TimeUnit.SECONDS)
             .addConfiguredRequestSigning(context) { get<OkHttpClient>() }
+            .addConfiguredServerWait(getOrNull<ServerWait>())
             .build()
     }
 
@@ -168,7 +191,9 @@ val coreModule = module {
     single(named("v2")) {
         Retrofit.Builder()
             .baseUrl(ApiConstants.primaryRetrofitBaseUrl())
-            .client(get())
+            .client(
+                get<OkHttpClient>().withListCache(androidContext().cacheDir)
+            )
             .addConverterFactory(GsonConverterFactory.create())
             .build()
     }
@@ -218,7 +243,16 @@ val coreModule = module {
     single<ServerCacheTtlProvider> { SettingsServerCacheTtlProvider(androidContext()) }
     single<ServerRefreshScheduler> { DefaultServerRefreshScheduler(get(), get()) }
 
-    single { SseServerEventsClient(get(), get()) }
+    single {
+        val wait = getOrNull<ServerWait>()
+        SseServerEventsClient(
+            okHttpClient = get(),
+            syncCoordinator = get(),
+            waitRemainingMs = { url ->
+                url.toHttpUrlOrNull()?.let { wait?.remainingMs("GET", it) } ?: 0L
+            }
+        )
+    }
 
     single<YearProvider> { SystemYearProvider() }
     single<AboutInfoProvider> { DefaultAboutInfoProvider(get(), get()) }

@@ -39,7 +39,7 @@ class DefaultMainSelectionInteractor(
 
     override suspend fun loadInitialSelection(cacheOnly: Boolean): InitialSelection? {
         return withContext(Dispatchers.IO) {
-            val source = UserSettingsStore.load(appContext).serverSource
+            val source = UserSettingsStore.shownSource(appContext)
             if (source == ServerSource.DEFAULT_V2) {
                 return@withContext loadInitialSelectionV2(cacheOnly)
             }

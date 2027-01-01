@@ -77,9 +77,9 @@ The full route list, including which endpoints exist but are never called, is in
 ### Fallback Behavior (DEFAULT_V2)
 When the app loads servers via `DEFAULT_V2` and the primary v2 route fails, it falls back **directly**
 to the VPN Gate CSV (`FALLBACK_SERVERS_URL`). There are two steps, not three — there is no
-intermediate legacy-CSV hop on the primary domain.
+intermediate legacy-CSV hop on the primary domain. One exception: a 429 or 503 (see [server-sync.md](features/server-sync.md#waiting-when-the-server-asks)).
 
-If the fallback succeeds, `VPNGATE` is persisted as the working source. This applies to all shared
+If the fallback succeeds, `VPNGATE` is persisted as the working source (never after a 429 or 503). This applies to all shared
 sync entry points (splash, main foreground, settings source-switch, periodic background refresh).
 
 ### Localization Behavior (DEFAULT_V2)
