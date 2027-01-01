@@ -119,8 +119,7 @@ class StandInSourceTest {
         MockResponse().setResponseCode(status)
             .apply { if (retryAfter != null) setHeader("Retry-After", retryAfter) }
 
-    private fun countries() = MockResponse()
-        .setBody("""[{"code":"JP","name":"Japan","serverCount":1}]""")
+    private fun countries() = MockResponse().setBody(COUNTRY_JSON)
 
     private fun chosen() = UserSettingsStore.load(context).serverSource
 
@@ -152,14 +151,42 @@ class StandInSourceTest {
     }
 
     @Test
-    fun `a list stored in another language keeps VPN Gate out`() = forEachRefusal { refused ->
-        File(context.cacheDir, "v2_countries_ru.json").writeText("[]")
-        server.enqueue(refused)
+    fun `a list stored only in another language lets VPN Gate stand in`() =
+        forEachRefusal { refused ->
+            server.enqueue(countries())
+            sync()
+            UserSettingsStore.save(context, UserSettings(language = LanguageOption.RUSSIAN))
+            server.enqueue(refused)
 
-        assertEquals(emptyList<Server>(), sync())
+            val servers = sync()
 
-        assertEquals(ServerSource.DEFAULT_V2, chosen())
-        assertEquals(ServerSource.DEFAULT_V2, shown())
+            assertEquals(listOf("192.0.2.1"), servers.map { it.ip })
+            assertEquals(ServerSource.DEFAULT_V2, chosen())
+            assertEquals(ServerSource.VPNGATE, shown())
+        }
+
+    @Test
+    fun `only a non-empty list the screens can read counts as stored`() = runBlocking {
+        val coordinator = DefaultServersV2SyncCoordinator(repository)
+        val current = File(context.cacheDir, "v2_countries_en.json")
+        File(context.cacheDir, "v2_countries_ru.json").writeText(COUNTRY_JSON)
+        assertEquals(false, coordinator.hasStoredList(context))
+        for (unreadable in listOf("[]", "", "not json")) {
+            current.writeText(unreadable)
+            assertEquals(false, coordinator.hasStoredList(context))
+        }
+        current.writeText(COUNTRY_JSON)
+        assertEquals(true, coordinator.hasStoredList(context))
+    }
+
+    @Test
+    fun `the legacy list counts as stored and is what the screens then read`() = runBlocking {
+        File(context.cacheDir, "v2_countries.json").writeText(COUNTRY_JSON)
+
+        assertEquals(true, DefaultServersV2SyncCoordinator(repository).hasStoredList(context))
+
+        val read = repository.getCountries(context, cacheOnly = true)
+        assertEquals(listOf("JP"), read.map { it.code })
     }
 
     @Test
@@ -342,5 +369,9 @@ class StandInSourceTest {
         sync()
 
         assertEquals(ServerSource.VPNGATE, chosen())
+    }
+
+    private companion object {
+        const val COUNTRY_JSON = """[{"code":"JP","name":"Japan","serverCount":1}]"""
     }
 }

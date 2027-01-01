@@ -250,6 +250,14 @@ val coreModule = module {
             syncCoordinator = get(),
             waitRemainingMs = { url ->
                 url.toHttpUrlOrNull()?.let { wait?.remainingMs("GET", it) } ?: 0L
+            },
+            listWaitRemainingMs = {
+                listOfNotNull(
+                    PrimaryDomainRoutes.v2CountriesUrl(ApiConstants.PRIMARY_SERVERS_URL),
+                    PrimaryDomainRoutes.v2ServersUrl(ApiConstants.PRIMARY_SERVERS_URL)
+                ).maxOfOrNull { url ->
+                    url.toHttpUrlOrNull()?.let { wait?.remainingMs("GET", it) } ?: 0L
+                } ?: 0L
             }
         )
     }

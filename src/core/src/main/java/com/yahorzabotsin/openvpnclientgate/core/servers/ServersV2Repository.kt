@@ -948,12 +948,25 @@ class ServersV2Repository(
         return result
     }
 
-    /** Whether a country list is stored, in any language. */
-    fun hasStoredCountries(context: Context): Boolean =
-        context.cacheDir.listFiles().orEmpty().any {
-            (it.name == COUNTRIES_CACHE_FILE_LEGACY || it.name.startsWith(COUNTRIES_CACHE_FILE_PREFIX)) &&
-                it.name.endsWith(SERVERS_CACHE_FILE_SUFFIX)
+    /**
+     * Whether [getCountries] can read a stored, non-empty country list now, without the network:
+     * the file of the current language, or the legacy file it takes over. A list stored only in
+     * another language does not count, as no screen can read it.
+     */
+    suspend fun hasStoredCountries(context: Context): Boolean = countriesMutex.withLock {
+        val prefs = context.getSharedPreferences(CACHE_PREFS, MODE_PRIVATE)
+        val locale = normalizeLocale(resolvePreferredLocale(context))
+        migrateLegacyCountriesCacheIfNeeded(context, prefs, locale)
+        withContext(Dispatchers.IO) {
+            val file = countriesCacheFile(context, locale)
+            file.isFile && try {
+                parseCountries(file.readText()).isNotEmpty()
+            } catch (e: Exception) {
+                AppLog.w(TAG, "hasStoredCountries[locale=$locale]: stored list cannot be read", e)
+                false
+            }
         }
+    }
 
     /** Clears the countries cache (timestamp only; file left until overwritten). */
     fun clearCountriesCache(context: Context) {

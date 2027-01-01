@@ -138,13 +138,14 @@ Stale persisted values from removed sources (`"DEFAULT"`, `"LEGACY"`, `"CUSTOM"`
   wait that would be longer than 1 h.
 - A repeat after `app_time` or `app_device` respects it too. One call sends at most four requests:
   the request, the two steps of a device exchange and one repeat.
-- A 429 or 503 on the country list, with or without `Retry-After`, keeps the stored lists (any
-  language, or a stored selection of this source): no VPN Gate fallback.
-- With nothing stored, VPN Gate stands in: its lists are shown and read, but it is **not** saved as the
+- A 429 or 503 on the country list, with or without `Retry-After`, keeps a stored list the screens
+  can read (the current language, the legacy file included): no VPN Gate fallback. A list in another
+  language or a stored selection alone does not count.
+- With no such list, VPN Gate stands in: its lists are shown and read, but it is **not** saved as the
   server source (`UserSettingsStore.shownSource` differs from the chosen `serverSource`, which Settings
   keeps showing). That a stand-in is shown is stored apart from the chosen source, so it holds after a
-  restart. It ends when a sync that asks the server succeeds, when a refusal finds our lists stored, when the
-  user picks a source, or when another failure saves VPN Gate as the source. No other failure and no
+  restart. It ends when a sync that asks the server succeeds, when a refusal finds a readable list of
+  ours, when the user picks a source, or when another failure saves VPN Gate as the source. No other failure and no
   cache-only sync ends it. Screens already open keep working with the rows they
   loaded.
 - For every other failure the fallback is unchanged, including saving VPN Gate as the source.
@@ -155,6 +156,10 @@ Stale persisted values from removed sources (`"DEFAULT"`, `"LEGACY"`, `"CUSTOM"`
 - A probe attempt that falls inside a wait counts as one of its five attempts.
 - Known limit: a forced refresh after a stream opens counts as done when it silently falls back to a
   stored list, so the next connection does not force it again for 5 min.
+- A stream opened within 5 min of that forced refresh reads the stored lists and leaves one forced
+  catch-up waiting for the end of the interval. It also waits out a wait on the country or server
+  list route, is cancelled with the client, and is dropped when a forced refresh started after the
+  skip has succeeded.
 
 ## Hardprobe Trigger Points
 
