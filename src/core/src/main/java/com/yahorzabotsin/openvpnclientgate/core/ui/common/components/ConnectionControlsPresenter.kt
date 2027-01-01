@@ -264,7 +264,7 @@ class ConnectionControlsPresenter(
         val ipValue = selectedServerIp?.takeIf { it.isNotBlank() }
             ?: sync?.ip.orEmpty()
         val isDefaultV2 = runCatching {
-            UserSettingsStore.load(context).serverSource == ServerSource.DEFAULT_V2
+            UserSettingsStore.shownSource(context) == ServerSource.DEFAULT_V2
         }.getOrDefault(false)
 
         if (!isDefaultV2) {

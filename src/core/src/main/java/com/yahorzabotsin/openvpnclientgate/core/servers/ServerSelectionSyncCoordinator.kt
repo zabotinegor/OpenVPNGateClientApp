@@ -5,6 +5,7 @@ import com.yahorzabotsin.openvpnclientgate.core.logging.AppLog
 import com.yahorzabotsin.openvpnclientgate.core.settings.ServerSource
 import com.yahorzabotsin.openvpnclientgate.core.settings.UserSettingsStore
 import kotlinx.coroutines.CancellationException
+import retrofit2.HttpException
 
 interface ServerSelectionSyncCoordinator {
     suspend fun sync(
@@ -23,6 +24,9 @@ interface ServerSelectionSyncCoordinator {
         cacheOnly: Boolean = false
     )
 }
+
+private fun Throwable.isLoadRefusal(): Boolean =
+    generateSequence(this) { it.cause }.any { it is HttpException && (it.code() == 429 || it.code() == 503) }
 
 class DefaultServerSelectionSyncCoordinator(
     private val appContext: Context,
@@ -63,10 +67,20 @@ class DefaultServerSelectionSyncCoordinator(
                     if (e is CancellationException) throw e
                     AppLog.w(tag, "DEFAULT_V2 selected country sync failed after country list refresh", e)
                 }
+                // The server answered, or its lists are stored. A cache-only sync did not ask it.
+                if (!cacheOnly) UserSettingsStore.showStandInSource(appContext, false)
                 return emptyList()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                // A server that asks to wait is no reason to leave it: readable stored lists stay,
+                // and without them VPN Gate only stands in until the server answers again.
+                val askedToWait = e.isLoadRefusal()
+                if (askedToWait && serversV2SyncCoordinator.hasStoredList(appContext)) {
+                    AppLog.w(tag, "DEFAULT_V2 sync refused for now; keeping the stored lists", e)
+                    UserSettingsStore.showStandInSource(appContext, false)
+                    return emptyList()
+                }
                 AppLog.w(tag, "DEFAULT_V2 sync failed; falling back directly to VPN Gate", e)
 
                 if (clearCacheBeforeRefresh) {
@@ -86,8 +100,15 @@ class DefaultServerSelectionSyncCoordinator(
                 )
                 val servers = fallbackResult.servers
 
+                // Only a success or a choice by hand ends a stand-in, not a later failure.
+                if (askedToWait && servers.isNotEmpty()) {
+                    UserSettingsStore.showStandInSource(appContext, true)
+                }
+
                 val persistedSource = UserSettingsStore.load(appContext).serverSource
-                if (persistedSource == ServerSource.DEFAULT_V2 && fallbackResult.usedIndex == 0) {
+                if (!askedToWait && persistedSource == ServerSource.DEFAULT_V2 &&
+                    fallbackResult.usedIndex == 0
+                ) {
                     // Persist VPNGATE only when this fallback invocation successfully fetched the
                     // VPN Gate CSV, not when it returned stale cache or failed outright.
                     UserSettingsStore.saveServerSource(appContext, ServerSource.VPNGATE)

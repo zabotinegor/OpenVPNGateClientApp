@@ -44,6 +44,9 @@ class ServerListViewModel(
 
     private var servers: List<Server> = emptyList()
 
+    // The source the list on screen came from; the one shown can change while it is open.
+    private var listFromV2: Boolean? = null
+
     init {
         observeConnectionState()
         loadServers(forceRefresh = false)
@@ -109,9 +112,11 @@ class ServerListViewModel(
                         )
                     }.sortedBy { it.country.name }
                     servers = emptyList()
+                    listFromV2 = true
                 } else {
                     val loaded = interactor.getServers(forceRefresh, cacheOnly)
                     servers = loaded
+                    listFromV2 = false
                     logger.logLoadSuccess(loaded.size)
                     countries = loaded
                         .groupBy { it.country }
@@ -164,7 +169,7 @@ class ServerListViewModel(
     private fun handleCountrySelection(selected: Country) {
         val countryName = selected.name
         val countryCode = selected.code
-        if (interactor.isDefaultV2Source()) {
+        if (listFromV2 ?: interactor.isDefaultV2Source()) {
             // For v2, always open the server list screen — servers are loaded lazily per country
             viewModelScope.launch {
                 _effects.emit(ServerListEffect.OpenCountryServers(countryName, countryCode))

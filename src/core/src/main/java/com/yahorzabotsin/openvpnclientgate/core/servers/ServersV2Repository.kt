@@ -114,6 +114,11 @@ class ServersV2Repository(
     // this class has any business seeding a session's capture.
     private val pageSessionPins: ConcurrentHashMap<String, PagingSessionPin> = ConcurrentHashMap()
 
+    private val failedListFetches = AtomicLong(0L)
+
+    /** How many fetches of a whole list have failed, those a stored list answered included. */
+    val listFetchFailures: Long get() = failedListFetches.get()
+
     // Highest cache-write ticket that has already written a country's full-list cache, keyed by
     // canonical country key. A writer may only write when no LATER-started writer has written
     // this country already, which is what stops an older one that finishes last from replacing a
@@ -886,6 +891,7 @@ class ServersV2Repository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            failedListFetches.incrementAndGet()
             AppLog.w(TAG, "$logPrefix: network fetch or parse failure (${e.javaClass.simpleName})", e)
             if (cacheFile.isFile) {
                 AppLog.d(TAG, "$logPrefix: falling back to stale cache after network error")
@@ -946,6 +952,26 @@ class ServersV2Repository(
         }
         AppLog.d(TAG, "fetchAllPages[$countryCode]: fetched ${result.size} servers (raw=$rawFetched)")
         return result
+    }
+
+    /**
+     * Whether [getCountries] can read a stored, non-empty country list now, without the network:
+     * the file of the current language, or the legacy file it takes over. A list stored only in
+     * another language does not count, as no screen can read it.
+     */
+    suspend fun hasStoredCountries(context: Context): Boolean = countriesMutex.withLock {
+        val prefs = context.getSharedPreferences(CACHE_PREFS, MODE_PRIVATE)
+        val locale = normalizeLocale(resolvePreferredLocale(context))
+        migrateLegacyCountriesCacheIfNeeded(context, prefs, locale)
+        withContext(Dispatchers.IO) {
+            val file = countriesCacheFile(context, locale)
+            file.isFile && try {
+                parseCountries(file.readText()).isNotEmpty()
+            } catch (e: Exception) {
+                AppLog.w(TAG, "hasStoredCountries[locale=$locale]: stored list cannot be read", e)
+                false
+            }
+        }
     }
 
     /** Clears the countries cache (timestamp only; file left until overwritten). */

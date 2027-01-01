@@ -38,60 +38,6 @@ class SseServerEventsClientTest {
         Timber.uprootAll()
     }
 
-    // ── Backoff unit tests (pure, no network) ────────────────────────────────
-
-    @Test
-    fun `backoffDelayMs returns INITIAL_BACKOFF_MS for attempt 0`() {
-        val client = buildClient()
-        assertEquals(
-            SseServerEventsClient.INITIAL_BACKOFF_MS,
-            client.backoffDelayMs(0)
-        )
-    }
-
-    @Test
-    fun `backoffDelayMs returns INITIAL_BACKOFF_MS for attempt 1`() {
-        val client = buildClient()
-        // attempt 1: 5000 * 2^0 = 5000
-        assertEquals(
-            SseServerEventsClient.INITIAL_BACKOFF_MS,
-            client.backoffDelayMs(1)
-        )
-    }
-
-    @Test
-    fun `backoffDelayMs doubles for each additional attempt`() {
-        val client = buildClient()
-        assertEquals(
-            SseServerEventsClient.INITIAL_BACKOFF_MS * 2,
-            client.backoffDelayMs(2)
-        )
-        assertEquals(
-            SseServerEventsClient.INITIAL_BACKOFF_MS * 4,
-            client.backoffDelayMs(3)
-        )
-        assertEquals(
-            SseServerEventsClient.INITIAL_BACKOFF_MS * 8,
-            client.backoffDelayMs(4)
-        )
-    }
-
-    @Test
-    fun `backoffDelayMs is capped at MAX_BACKOFF_MS`() {
-        val client = buildClient()
-        val delay = client.backoffDelayMs(100)
-        assertTrue(
-            "Expected delay <= MAX_BACKOFF_MS but was $delay",
-            delay <= SseServerEventsClient.MAX_BACKOFF_MS
-        )
-        assertEquals(SseServerEventsClient.MAX_BACKOFF_MS, delay)
-    }
-
-    @Test
-    fun `backoffDelayMs cap is exactly 5 minutes`() {
-        assertEquals(300_000L, SseServerEventsClient.MAX_BACKOFF_MS)
-    }
-
     // ── Lifecycle start/stop ─────────────────────────────────────────────────
 
     @Test
@@ -586,11 +532,14 @@ class SseServerEventsClientTest {
             ) = Unit
         }
 
+        val waits = java.util.concurrent.LinkedBlockingQueue<Long>()
         val client = SseServerEventsClient(
             okHttpClient = okHttpClient,
             syncCoordinator = fakeCoordinator,
             sseUrlsProvider = { listOf(url) },
-            stableConnectionResetDelayMs = 50L // short threshold for testing
+            stableConnectionResetDelayMs = 50L, // short threshold for testing
+            random = { 0.0 },
+            sleep = { ms -> waits.add(ms) }
         )
 
         try {
@@ -599,16 +548,13 @@ class SseServerEventsClientTest {
             val firstRequest = server.takeRequest(3, TimeUnit.SECONDS)
             assertNotNull("First connection should have been made", firstRequest)
 
-            // After the throttled body completes (~120 ms), onClosed fires: elapsed ≥ 50 ms
-            // → counter reset to 0 → reconnect loop issues attempt=0 with NO backoff delay.
-            // The second request should therefore arrive well within 2 s. If the counter was
-            // NOT reset (stayed at 1), the backoff would be 5 000 ms and the assertion fails.
-            val secondRequest = server.takeRequest(2, TimeUnit.SECONDS)
-            assertNotNull(
-                "Second reconnect must be immediate (< 2 s) after a stable connection, " +
-                    "confirming backoff counter was reset to 0 on close",
-                secondRequest
+            // After the throttled body completes, the counter is reset to 0, so the wait before
+            // the next connection is the initial one again, and there is one: never none.
+            assertEquals(
+                SseServerEventsClient.INITIAL_BACKOFF_MS / 2,
+                waits.poll(3, TimeUnit.SECONDS)
             )
+            assertNotNull(server.takeRequest(3, TimeUnit.SECONDS))
         } finally {
             client.stop()
             server.shutdown()
@@ -707,6 +653,7 @@ class SseServerEventsClientTest {
         val okHttpClient = OkHttpClient.Builder().readTimeout(5, TimeUnit.SECONDS).build()
 
         val client = SseServerEventsClient(
+            random = { 0.0 },
             okHttpClient = okHttpClient,
             syncCoordinator = fakeCoordinator,
             sseUrlsProvider = { listOf(url) },
@@ -765,6 +712,7 @@ class SseServerEventsClientTest {
         val okHttpClient = OkHttpClient.Builder().readTimeout(5, TimeUnit.SECONDS).build()
 
         val client = SseServerEventsClient(
+            random = { 0.0 },
             okHttpClient = okHttpClient,
             syncCoordinator = fakeCoordinator,
             sseUrlsProvider = { listOf(url) },
@@ -958,7 +906,7 @@ class SseServerEventsClientTest {
             // the reconnect loop can send this next request. The assertion right after is then
             // checking genuinely post-close state, not a race against when it arrives.
             // reconnectAttempt was NOT reset (unstable close), so this third attempt carries a
-            // real backoffDelayMs(2) = 10 s delay before it is even sent — allow a generous
+            // real jittered second backoff step (5 to 10 s) before it is even sent — allow a generous
             // margin above that for dispatch/contention, not a tight one.
             val thirdRequest = server.takeRequest(20, TimeUnit.SECONDS)
             assertNotNull(
