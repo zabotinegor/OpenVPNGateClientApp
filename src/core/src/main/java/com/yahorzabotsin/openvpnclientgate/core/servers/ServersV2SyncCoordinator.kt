@@ -31,8 +31,8 @@ interface ServersV2SyncCoordinator {
         cacheOnly: Boolean = false
     )
 
-    /** Whether any server list of this source is stored on the device, in any language. */
-    fun hasStoredList(context: Context): Boolean = false
+    /** Whether a country list of this source is stored that the screens can read now. */
+    suspend fun hasStoredList(context: Context): Boolean = false
 
     /** Clears all v2 cache files and timestamps. */
     suspend fun clearCaches(context: Context)
@@ -44,9 +44,10 @@ class DefaultServersV2SyncCoordinator(
 
     private val tag = LogTags.APP + ":ServersV2SyncCoordinator"
 
-    override fun hasStoredList(context: Context): Boolean =
-        serversV2Repository.hasStoredCountries(context) ||
-            SelectedCountryStore.getServers(context).any { it.id > 0 } // CSV servers have no id
+    // The server list of a country is reached through the country list only, so neither it nor a
+    // stored selection (kept in whatever language it was made) is of use to the screens alone.
+    override suspend fun hasStoredList(context: Context): Boolean =
+        serversV2Repository.hasStoredCountries(context)
 
     override suspend fun clearCaches(context: Context) {
         serversV2Repository.clearCountriesCache(context)

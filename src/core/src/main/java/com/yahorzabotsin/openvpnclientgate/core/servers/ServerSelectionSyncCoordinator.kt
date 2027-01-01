@@ -73,8 +73,8 @@ class DefaultServerSelectionSyncCoordinator(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // A server that asks to wait is no reason to leave it: stored lists stay, and
-                // without them VPN Gate only stands in until the server answers again.
+                // A server that asks to wait is no reason to leave it: readable stored lists stay,
+                // and without them VPN Gate only stands in until the server answers again.
                 val askedToWait = e.isLoadRefusal()
                 if (askedToWait && serversV2SyncCoordinator.hasStoredList(appContext)) {
                     AppLog.w(tag, "DEFAULT_V2 sync refused for now; keeping the stored lists", e)
