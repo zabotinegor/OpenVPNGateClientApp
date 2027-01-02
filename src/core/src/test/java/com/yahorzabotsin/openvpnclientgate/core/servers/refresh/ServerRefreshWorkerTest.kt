@@ -189,7 +189,8 @@ class ServerRefreshWorkerTest {
         override suspend fun syncSelectedCountryServers(
             context: Context,
             forceRefresh: Boolean,
-            cacheOnly: Boolean
+            cacheOnly: Boolean,
+            fetchedCountries: List<CountryV2>?
         ) = Unit
 
         override suspend fun clearCaches(context: Context) = Unit

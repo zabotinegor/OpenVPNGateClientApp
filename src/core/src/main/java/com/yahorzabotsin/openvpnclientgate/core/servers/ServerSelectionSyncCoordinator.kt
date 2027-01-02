@@ -2,6 +2,7 @@ package com.yahorzabotsin.openvpnclientgate.core.servers
 
 import android.content.Context
 import com.yahorzabotsin.openvpnclientgate.core.logging.AppLog
+import com.yahorzabotsin.openvpnclientgate.core.settings.AppLocaleEpoch
 import com.yahorzabotsin.openvpnclientgate.core.settings.ServerSource
 import com.yahorzabotsin.openvpnclientgate.core.settings.UserSettingsStore
 import kotlinx.coroutines.CancellationException
@@ -49,7 +50,8 @@ class DefaultServerSelectionSyncCoordinator(
                 if (clearCacheBeforeRefresh) {
                     serversV2SyncCoordinator.clearCaches(appContext)
                 }
-                serversV2SyncCoordinator.syncCountries(
+                val listLanguage = listLanguage()
+                val countries = serversV2SyncCoordinator.syncCountries(
                     context = appContext,
                     forceRefresh = forceRefresh || clearCacheBeforeRefresh,
                     cacheOnly = cacheOnly
@@ -61,7 +63,9 @@ class DefaultServerSelectionSyncCoordinator(
                     serversV2SyncCoordinator.syncSelectedCountryServers(
                         context = appContext,
                         forceRefresh = forceRefresh || clearCacheBeforeRefresh,
-                        cacheOnly = cacheOnly
+                        cacheOnly = cacheOnly,
+                        // One refresh asks for the countries once; after a change of language the list is of no use.
+                        fetchedCountries = countries.takeIf { listLanguage() == listLanguage }
                     )
                 }.onFailure { e ->
                     if (e is CancellationException) throw e
@@ -151,6 +155,10 @@ class DefaultServerSelectionSyncCoordinator(
 
         return servers
     }
+
+    // The ticket also tells of a language that moved away and back during a request.
+    private fun listLanguage(): Pair<Long, String> =
+        AppLocaleEpoch.current() to UserSettingsStore.resolvePreferredLocale(appContext)
 
     override suspend fun syncSelectedCountryServersForRelocalization(
         forceRefresh: Boolean,

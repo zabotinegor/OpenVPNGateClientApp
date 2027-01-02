@@ -80,6 +80,9 @@ The coordinator owns this flow:
 ### Two-Phase Lazy Load
 At splash, `ServersV2SyncCoordinator` pre-fetches the country list only. Per-country server lists are fetched lazily when the user selects a country in the main screen.
 
+### One Country List Request per Refresh
+A shared sync entrypoint asks for the country list once and hands it to the selected-country step (`syncSelectedCountryServers(fetchedCountries = ...)`). This also holds when the request failed and the stored list answered it. The selected-country step asks again only when the app language changed while the list was being fetched. Two separate refreshes do not share a request.
+
 ### Trusted Fallback Chain
 When a shared sync entrypoint runs under `DEFAULT_V2`, the app tries the primary v2 routes first. If that fetch fails, the coordinator falls back directly to `FALLBACK_SERVERS_URL` (VPN Gate CSV). Successful fallback persists `VPNGATE` as the working source, reusing the existing persisted-source behavior for CSV flows. A 429 or 503 is the exception, in both the fallback and the saving: see [Waiting When the Server Asks](#waiting-when-the-server-asks).
 
