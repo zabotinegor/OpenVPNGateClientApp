@@ -6,6 +6,9 @@
     Dot-sourced by sync-agent-assets.ps1; not an entry point.
 #>
 
+# Product-profile and seed-only helpers live beside this file; loading them here keeps every consumer unchanged.
+. (Join-Path $PSScriptRoot 'product-profile.ps1')
+
 function Merge-PsObjects {
     param(
         [pscustomobject]$Source,
@@ -160,71 +163,23 @@ function Remove-DeadHookEntries {
     return $removed
 }
 
-# ConvertFrom-Json silently keeps the last duplicate; never normalize ambiguous
-# profile data into an apparently valid config while merging unrelated settings.
-function Assert-UniqueConfigKeys {
-    param([System.Text.Json.JsonElement]$Element)
-    if ($Element.ValueKind -ne [System.Text.Json.JsonValueKind]::Object) {
-        throw 'product_profile: expected a JSON object.'
-    }
-    $keys = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
-    foreach ($entry in $Element.EnumerateObject()) {
-        if (-not $keys.Add($entry.Name)) { throw 'product_profile: duplicate key.' }
-    }
-}
-
-function Get-ProductProfileJson {
-    param([string]$ConfigJson)
-    try { $document = [System.Text.Json.JsonDocument]::Parse($ConfigJson) }
-    catch { throw 'product_profile: invalid repository configuration.' }
+function ConvertFrom-ClientJson {
+    <# A client file that is not one JSON object is refused: merging into an empty stand-in would discard it. #>
+    param([Parameter(Mandatory)][AllowEmptyString()][string]$Text, [Parameter(Mandatory)][string]$Path)
+    # The file's content stays out of the messages: it may hold client secrets. Only the file, line and position are named.
+    $repair = 'Repair it, then sync again; nothing was written for it.'
+    $options = New-LenientJsonOptions
+    $options.MaxDepth = 1000
+    try { $document = [System.Text.Json.JsonDocument]::Parse($Text, $options) }
+    catch { throw "Client JSON '$Path' is not readable JSON$(Get-JsonFailureLocation $_.Exception). $repair" }
     try {
-        Assert-UniqueConfigKeys $document.RootElement
-        foreach ($entry in $document.RootElement.EnumerateObject()) {
-            if ($entry.Name -ine 'product_profile') { continue }
-            if ($entry.Name -cne 'product_profile') { throw 'product_profile: invalid key casing.' }
-            Assert-UniqueConfigKeys $entry.Value
-            return $entry.Value.GetRawText()
-        }
+        if ($document.RootElement.ValueKind -ne [System.Text.Json.JsonValueKind]::Object) { throw "Client JSON '$Path' is not a JSON object. $repair" }
+        # Comments and trailing commas never reach ConvertFrom-Json: it gets the compact text of the root object.
+        $clean = ConvertTo-CleanProfileJson $document.RootElement
     }
     finally { $document.Dispose() }
-}
-
-function Resolve-BoundProductProfile {
-    param([string]$ProfileJson, [string]$ExpectedRepository, [string]$SchemaPath)
-
-    if ([string]::IsNullOrWhiteSpace($ExpectedRepository)) {
-        throw 'product_profile: expected repository is required.'
-    }
-    try {
-        # The schema text parameter is supported across PowerShell 7.x.
-        $schema = Get-Content -LiteralPath $SchemaPath -Raw -Encoding UTF8
-        $valid = Test-Json -Json $ProfileJson -Schema $schema -ErrorAction Stop
-    }
-    catch { throw 'product_profile: schema validation failed.' }
-    if (-not $valid) { throw 'product_profile: schema validation failed.' }
-    $profile = ConvertFrom-Json -InputObject $ProfileJson
-    if (-not [string]::Equals($profile.repository, $ExpectedRepository, [StringComparison]::OrdinalIgnoreCase)) {
-        throw 'product_profile: repository mismatch.'
-    }
-    return $profile
-}
-
-function ConvertTo-JsonWithOwnedProductProfile {
-    param([pscustomobject]$Config, [string]$OwnedProfileJson)
-
-    # Keep the older PowerShell 7 runtime contract; WriteRawValue is not
-    # available on every supported .NET runtime. Encode keys and other values
-    # normally and retain only the already parsed, validated JSON fragment.
-    $entries = foreach ($prop in $Config.PSObject.Properties) {
-        $jsonKey = ConvertTo-Json -InputObject ([string]$prop.Name) -Compress
-        $jsonValue = if ($prop.Name -ceq 'product_profile') {
-            $OwnedProfileJson
-        } else {
-            ConvertTo-Json -InputObject $prop.Value -Depth 10 -Compress
-        }
-        "  ${jsonKey}: $jsonValue"
-    }
-    return "{`n$($entries -join ",`n")`n}"
+    try { return ($clean | ConvertFrom-Json) }
+    catch { throw "Client JSON '$Path' is not a readable JSON object. $repair" }
 }
 
 function Merge-JsonSettings {
@@ -243,7 +198,7 @@ function Merge-JsonSettings {
 
     $sourceRaw = Get-Content -LiteralPath $SourcePath -Raw -Encoding UTF8
     $isClientConfig = $TargetPath -match '(?:^|[\\/])\.copilottools[\\/]config\.json$'
-    if ($isClientConfig -and (Get-ProductProfileJson $sourceRaw)) {
+    if ($isClientConfig -and (Get-ProductProfileJson $sourceRaw -DisplayName '.copilottools/config.json (source)')) {
         throw 'product_profile: must not be distributed from the tooling repository.'
     }
     try {
@@ -260,13 +215,12 @@ function Merge-JsonSettings {
     if (Test-Path -LiteralPath $TargetPath) {
         $targetContent = Get-Content -LiteralPath $TargetPath -Raw -Encoding UTF8
         if (-not [string]::IsNullOrWhiteSpace($targetContent)) {
-            if ($isClientConfig) { $ownedProfileJson = Get-ProductProfileJson $targetContent }
-            try {
-                $targetObj = $targetContent | ConvertFrom-Json
-            } catch {
-                if ($isClientConfig) { throw 'product_profile: unreadable target configuration.' }
-                Write-Warning "Failed to parse target JSON at '$TargetPath': $_"
-                $targetObj = [pscustomobject]@{}
+            if ($isClientConfig) { $ownedProfileJson = Get-ProductProfileJson $targetContent -DisplayName '.copilottools/config.json' }
+            if ($isClientConfig) {
+                try { $targetObj = ConvertFrom-ClientJson -Text $targetContent -Path $TargetPath }
+                catch { throw 'product_profile: unreadable target configuration.' }
+            } else {
+                $targetObj = ConvertFrom-ClientJson -Text $targetContent -Path $TargetPath
             }
         }
     }
@@ -294,7 +248,7 @@ function Merge-JsonSettings {
         $json = if ($ownedProfileJson) {
             ConvertTo-JsonWithOwnedProductProfile -Config $targetObj -OwnedProfileJson $ownedProfileJson
         } else {
-            ConvertTo-Json -InputObject $targetObj -Depth 10
+            ConvertTo-Json -InputObject $targetObj -Depth 100
         }
         $encoding = New-Object System.Text.UTF8Encoding($false)
         [System.IO.File]::WriteAllText($TargetPath, ($json + "`r`n"), $encoding)
@@ -306,13 +260,4 @@ function Merge-JsonSettings {
         action = $actionValue
         removedDeadHooks = $removedHooks
     }
-}
-
-function Get-SeedOnlyConfigKeys {
-    param([object]$Distribution, [string]$RelativePath)
-    $keys = @()
-    foreach ($entry in @($Distribution.seedOnlyConfigKeys)) {
-        if ($entry -and [string]$entry.path -ieq $RelativePath) { $keys += @($entry.keys) }
-    }
-    return ,@($keys)
 }

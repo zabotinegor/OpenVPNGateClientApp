@@ -9,7 +9,7 @@
 
 function Copy-ChangedSourceFiles {
     foreach ($relativePath in ($sourceFiles.Keys | Sort-Object)) {
-        $isRootMd = @($protectedRootMdPaths | Where-Object { $_ -ieq $relativePath }).Count -gt 0
+        $isRootMd = $protectedRootMdPaths -contains $relativePath
         if ($isRootMd -and -not $AllowRootMdSync) {
             throw "Protected root markdown path '$relativePath' cannot be synced without -AllowRootMdSync."
         }
@@ -17,8 +17,8 @@ function Copy-ChangedSourceFiles {
         $sourcePath = $sourceFiles[$relativePath]
         $targetPath = Join-Path $targetRootResolved $relativePath
         $targetDirectory = Split-Path -Parent $targetPath
-        $isMergeJson = @($normalizedMergeJsonPaths | Where-Object { $_ -ieq $relativePath }).Count -gt 0
-        $configMergeEntry = $distribution.configMerges | Where-Object { $_.path -ieq $relativePath } | Select-Object -First 1
+        $isMergeJson = $normalizedMergeJsonPaths -contains $relativePath
+        $configMergeEntry = if ($distribution.configMerges.Count -gt 0) { $distribution.configMerges | Where-Object { $_.path -ieq $relativePath } | Select-Object -First 1 }
 
         if (-not $targetFiles.ContainsKey($relativePath)) {
             if ($isMergeJson -and $null -eq $configMergeEntry) {
@@ -27,7 +27,7 @@ function Copy-ChangedSourceFiles {
                 $added.Add($relativePath)
             }
             if (-not $DryRun) {
-                New-Item -ItemType Directory -Path $targetDirectory -Force | Out-Null
+                if (-not [IO.Directory]::Exists($targetDirectory)) { New-Item -ItemType Directory -Path $targetDirectory -Force | Out-Null }
                 if ($isRootMd) {
                     # Create root markdown with managed sync markers
                     Set-FileSectionByMarkers -TargetPath $targetPath -SourceSectionPath $sourcePath -DryRun:$DryRun
@@ -60,8 +60,8 @@ function Copy-ChangedSourceFiles {
         } elseif ($isMergeJson) {
             # Skip plain copy — the merge step below will handle this file, preserving target-only keys
         } else {
-            $sourceHash = (Get-FileHash -LiteralPath $sourcePath -Algorithm SHA256).Hash
-            $targetHash = (Get-FileHash -LiteralPath $targetFiles[$relativePath] -Algorithm SHA256).Hash
+            $sourceHash = Get-FileSha256 -Path $sourcePath
+            $targetHash = Get-FileSha256 -Path $targetFiles[$relativePath]
             if ($sourceHash -ne $targetHash) {
                 $changed.Add($relativePath)
                 if (-not $DryRun) {
@@ -133,7 +133,7 @@ function Remove-StaleTargetFiles {
             }
         }
 
-        $isMergeJson = @($normalizedMergeJsonPaths | Where-Object { $_ -ieq $relativePath }).Count -gt 0
+        $isMergeJson = $normalizedMergeJsonPaths -contains $relativePath
         if ($isMergeJson) {
             continue
         }
@@ -141,6 +141,86 @@ function Remove-StaleTargetFiles {
         $deleted.Add($relativePath)
         if (-not $DryRun) {
             Remove-Item -LiteralPath $targetFiles[$relativePath] -Force
+        }
+    }
+}
+
+function Get-RetiredFilePlan {
+    # The retired files this sync would delete: validated, in scope, still on disk, and never a file the repository
+    # declares as its own product asset, whatever the manifest also lists as retired.
+    $ownedByRepository = @($repositoryOwnedPaths | ForEach-Object { Convert-ToRepoRelativePath -Path ([string]$_) })
+    $plan = [System.Collections.Generic.List[string]]::new()
+    foreach ($retired in @($distribution.retiredFiles)) {
+        $retiredPath = Convert-ToRepoRelativePath -Path ([string]$retired)
+        if ([string]::IsNullOrWhiteSpace($retiredPath) -or $retiredPath -match '(^|/)\.\.(/|$)' -or $retiredPath -match '[*?\[\]]' -or
+            [IO.Path]::IsPathRooted($retiredPath)) {
+            throw "Unsafe retired file path in distribution manifest: '$retiredPath'."
+        }
+        if ($Scope.Count -gt 0 -and -not (Test-PathInSyncScope -Path $retiredPath -Scope $normalizedScope)) { continue }
+        if (@($ownedByRepository | Where-Object { $_ -ieq $retiredPath }).Count -gt 0) { continue }
+        if (-not (Test-Path -LiteralPath (Join-Path $targetRootResolved $retiredPath) -PathType Leaf)) { continue }
+        $plan.Add($retiredPath)
+    }
+    return $plan.ToArray()
+}
+
+function Assert-RetiredFilesRemovable {
+    # Before the first write, also in a dry run: a tracked retired file with uncommitted edits would lose them.
+    if (-not $targetIsGitWorktree) { return }
+    $plan = @(Get-RetiredFilePlan)
+    if ($plan.Count -eq 0) { return }
+    $edited = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($query in @(@('diff', '--cached'), @('diff'))) {
+        $output = git -C $targetRootResolved --literal-pathspecs @query --name-only --no-renames --relative -z -- @plan
+        if ($LASTEXITCODE -ne 0) { throw "Cannot read the git index (git $($query[0]) failed); nothing was written." }
+        foreach ($entry in ([string]::Join('', @($output)) -split "`0")) { if ($entry) { [void]$edited.Add($entry) } }
+    }
+    if ($edited.Count -gt 0) {
+        throw "Uncommitted changes on $($edited.Count) retired file(s) that sync would remove: $((@($edited | Sort-Object) | Select-Object -First 5) -join ', '). Commit or discard your edits, then sync again; nothing was written."
+    }
+}
+
+function Remove-RetiredFiles {
+    # Retired files are data-driven: the manifest names exactly the files an older Agent Sync installed. Only those files go.
+    # A client's own file in the same folder stays, and a folder is removed only once it is empty.
+    $retiredFolders = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($retiredPath in @(Get-RetiredFilePlan)) {
+        $staleFile = Join-Path $targetRootResolved $retiredPath
+        # A dry run leaves the file on disk, so the stale pass may already have listed it: list each path once.
+        if (-not ($deleted | Where-Object { $_ -ieq $retiredPath })) { $deleted.Add($retiredPath) }
+        if (-not $DryRun) { Remove-Item -LiteralPath $staleFile -Force }
+        $folder = Split-Path -Parent $retiredPath
+        while (-not [string]::IsNullOrEmpty($folder)) { [void]$retiredFolders.Add($folder.Replace('\', '/')); $folder = Split-Path -Parent $folder }
+    }
+    # Files this run installs or keeps: a folder holding one is in use and is neither removed nor warned about.
+    $managed = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($path in (@($sourceFiles.Keys) + @($normalizedMergeJsonPaths))) { if ($path) { [void]$managed.Add((Convert-ToRepoRelativePath -Path ([string]$path))) } }
+    # In a dry run the planned deletions (and the folders they would empty) are still on disk.
+    $plannedGone = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    if ($DryRun) { foreach ($path in $deleted) { [void]$plannedGone.Add($path) } }
+    # Deepest folders first; Remove-Item without -Recurse so a folder that still holds a client file is never removed.
+    foreach ($folder in @($retiredFolders | Sort-Object { $_.Length } -Descending)) {
+        $absolute = Join-Path $targetRootResolved $folder
+        if (-not (Test-Path -LiteralPath $absolute -PathType Container)) { continue }
+        $inUse = $false
+        $leftovers = 0
+        foreach ($child in @(Get-ChildItem -LiteralPath $absolute -Force)) {
+            $childPath = "$folder/$($child.Name)"
+            if ($plannedGone.Contains($childPath)) { continue }
+            if ($managed.Contains($childPath) -or @($managed | Where-Object { $_.StartsWith("$childPath/", [StringComparison]::OrdinalIgnoreCase) }).Count -gt 0) { $inUse = $true; continue }
+            $leftovers++
+        }
+        if ($inUse) { continue }
+        if ($leftovers -gt 0) {
+            Write-Warning "Retired folder '$folder' still holds files Agent Sync did not install; they were left in place."
+            continue
+        }
+        if ($DryRun) { [void]$plannedGone.Add($folder) } else { Remove-Item -LiteralPath $absolute -Force }
+    }
+    foreach ($unmanaged in @($distribution.retiredUnmanagedFiles)) {
+        $unmanagedPath = Convert-ToRepoRelativePath -Path ([string]$unmanaged)
+        if (Test-Path -LiteralPath (Join-Path $targetRootResolved $unmanagedPath) -PathType Leaf) {
+            Write-Warning "'$unmanagedPath' is no longer managed by Agent Sync; it was left as it is."
         }
     }
 }

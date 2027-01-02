@@ -7,13 +7,29 @@
     they run in the caller's scope and read and set that script's variables.
 #>
 
+function Assert-SynchronizedJsonReadable {
+    # Runs before the first write: a sync that cannot merge one client file must change none.
+    foreach ($mergeRelPath in $normalizedMergeJsonPaths) {
+        if (-not (Test-MergePathInScope $mergeRelPath)) { continue }
+        $path = Join-Path $targetRootResolved $mergeRelPath
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
+        $text = Get-Content -LiteralPath $path -Raw -Encoding UTF8
+        if ([string]::IsNullOrWhiteSpace($text)) { continue }
+        try { $null = ConvertFrom-ClientJson -Text $text -Path $mergeRelPath }
+        catch {
+            if ($mergeRelPath -ieq '.copilottools/config.json') { throw 'product_profile: unreadable target configuration.' }
+            throw
+        }
+    }
+}
+
+function Test-MergePathInScope([string]$MergePath) {
+    return @($normalizedScope | Where-Object { $MergePath -ieq $_ -or $MergePath.StartsWith("$_/", [System.StringComparison]::OrdinalIgnoreCase) }).Count -gt 0
+}
+
 function Merge-SynchronizedJsonFiles {
     foreach ($mergeRelPath in $normalizedMergeJsonPaths) {
-        $inScope = @($normalizedScope | Where-Object {
-            $mergeRelPath -ieq $_ -or
-            $mergeRelPath.StartsWith("$_/", [System.StringComparison]::OrdinalIgnoreCase)
-        }).Count -gt 0
-        if (-not $inScope) { continue }
+        if (-not (Test-MergePathInScope $mergeRelPath)) { continue }
 
         $sourceMergePath = Join-Path $tempRoot $mergeRelPath
         $targetMergePath = Join-Path $targetRootResolved $mergeRelPath
@@ -63,7 +79,9 @@ function Invoke-RuntimePostSyncAdapters {
             continue
         }
         $adapterResult = $previewResult
-        if (-not $DryRun) {
+        # The preview is what the scope guard above trusts; when it changes nothing there is nothing to apply,
+        # and a second adapter process would only repeat it.
+        if (-not $DryRun -and @($previewResult.changedPaths).Count -gt 0) {
             $adapterOutput = Invoke-ExternalCommand -FilePath 'pwsh' -Arguments $adapterArguments -FailureMessage "Runtime post-sync adapter failed for '$($postSync.runtime)'."
             $adapterResult = ([string]::Join([Environment]::NewLine, @($adapterOutput))) | ConvertFrom-Json
         }
@@ -76,36 +94,70 @@ function Invoke-RuntimePostSyncAdapters {
     }
 }
 
+function Get-LineEndingFreeContent([string]$Path) {
+    # Latin-1 maps every byte to one character, so only CRLF against LF can compare equal.
+    return [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($Path)).Replace("`r`n", "`n")
+}
+
+function Get-SyncIndexRemovals {
+    <#
+        The tracked paths this sync will take out of the index, as the index spells them: synced, ignored files and
+        nothing else. Files that are merged with the client's own content are never among them. Refuses, so before
+        the first write, when the owner has uncommitted work on one of them that the sync would lose.
+    #>
+    if (-not $targetIsGitWorktree) { return }
+    # Plain ls-files: untracked files yield empty output instead of stderr, which Windows PowerShell 5.1 would
+    # turn into a terminating NativeCommandError under EAP=Stop. One call for the whole index, not one per file.
+    # Path matching follows core.ignorecase like a pathspec; case-sensitive worktrees often leave it unset.
+    $caseSetting = git -C $targetRootResolved config --bool --default=false --get core.ignorecase
+    if ($LASTEXITCODE -ne 0) { throw 'Cannot determine Git index case sensitivity.' }
+    $comparer = if ($caseSetting -eq 'true') { [StringComparer]::OrdinalIgnoreCase } else { [StringComparer]::Ordinal }
+    # --relative: paths as ls-files prints them, also when the target is a folder inside a repository.
+    $listing = @{}
+    foreach ($query in @(
+            @{ name = 'tracked'; arguments = @('ls-files', '-z') },
+            @{ name = 'staged'; arguments = @('diff', '--cached', '--name-only', '--no-renames', '--relative', '--ita-visible-in-index', '-z') },
+            @{ name = 'edited'; arguments = @('diff', '--name-only', '--no-renames', '--relative', '-z') })) {
+        $arguments = $query.arguments
+        $output = git -C $targetRootResolved @arguments
+        if ($LASTEXITCODE -ne 0) { throw "Cannot read the git index (git $($arguments[0]) failed); nothing was changed." }
+        $listing[$query.name] = [System.Collections.Generic.Dictionary[string, string]]::new($comparer)
+        foreach ($entry in ([string]::Join('', @($output)) -split "`0")) {
+            if ($entry) { $listing[$query.name][$entry] = $entry }
+        }
+    }
+    $ownerContent = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    foreach ($path in (@($normalizedMergeJsonPaths) + @($distribution.configMerges | ForEach-Object { $_.path }) + @($protectedRootMdPaths))) {
+        if ($path) { [void]$ownerContent.Add((Convert-ToRepoRelativePath -Path $path)) }
+    }
+    $edited = [System.Collections.Generic.List[string]]::new()
+    $literalExcludes = @(foreach ($pattern in $ExcludeGitignorePattern) { [regex]::Escape($pattern) })
+    $paths = @(foreach ($relativePath in ($sourceFiles.Keys | Sort-Object)) {
+            if (Test-AnyPatternMatch -Value $relativePath -Patterns $literalExcludes) { continue }
+            $repoPath = Convert-ToRepoRelativePath -Path $relativePath
+            if ($ownerContent.Contains($repoPath) -or -not $listing.tracked.ContainsKey($repoPath)) { continue }
+            $targetPath = Join-Path $targetRootResolved $relativePath
+            # An edit that already equals the source loses nothing.
+            if ($listing.edited.ContainsKey($repoPath) -and (Test-Path -LiteralPath $targetPath -PathType Leaf) -and
+                (Get-LineEndingFreeContent $targetPath) -cne (Get-LineEndingFreeContent $sourceFiles[$relativePath])) { $edited.Add($repoPath) }
+            $listing.tracked[$repoPath]
+        })
+    $staged = @($paths | Where-Object { $listing.staged.ContainsKey($_) })
+    if ($staged.Count -gt 0) {
+        throw "Staged changes on $($staged.Count) file(s) that sync would remove from the index: $(($staged | Select-Object -First 5) -join ', '). Commit or unstage them first; nothing was changed."
+    }
+    if ($edited.Count -gt 0) {
+        throw "Uncommitted changes on $($edited.Count) file(s) that sync would overwrite: $(($edited | Select-Object -First 5) -join ', '). Commit or discard them first; nothing was changed."
+    }
+    return $paths
+}
+
 function Remove-IgnoredFilesFromIndex {
-    # Untrack any synced files that git is still tracking despite being gitignored.
-    # git rm --cached removes from the index only; the file stays on disk.
-    # This prevents synced scripts from appearing as modified in git clients (Fork, VS Code).
+    # Untrack synced files that git still tracks despite being ignored. 'git rm --cached' removes from the index
+    # only; the file stays on disk. This keeps synced scripts from showing as modified in git clients.
     if (-not $DryRun) {
         $untrackedCount = 0
-        # One ls-files call for the whole index instead of one git process per
-        # synced file (hundreds of spawns dominated sync time on Windows). Plain
-        # ls-files: untracked files yield empty output instead of stderr, which
-        # Windows PowerShell 5.1 would turn into a terminating NativeCommandError
-        # under EAP=Stop. Path matching follows core.ignorecase like a pathspec.
-        # Case-sensitive worktrees commonly have no core.ignorecase setting.
-        $caseSetting = git -C $targetRootResolved config --bool --default=false --get core.ignorecase
-        if ($LASTEXITCODE -ne 0) { throw 'Cannot determine Git index case sensitivity.' }
-        $ignoreCase = $caseSetting -eq 'true'
-        $trackedComparer = if ($ignoreCase) { [StringComparer]::OrdinalIgnoreCase } else { [StringComparer]::Ordinal }
-        $trackedPaths = [System.Collections.Generic.HashSet[string]]::new($trackedComparer)
-        $indexListing = git -C $targetRootResolved ls-files -z
-        if ($LASTEXITCODE -eq 0) {
-            foreach ($entry in ([string]::Join('', @($indexListing)) -split "`0")) {
-                if ($entry) { [void]$trackedPaths.Add($entry) }
-            }
-        }
-        $pathsToUntrack = [System.Collections.Generic.List[string]]::new()
-        foreach ($relativePath in $sourceFiles.Keys) {
-            $isExcluded = (@($ExcludeGitignorePattern | Where-Object { $relativePath -match [regex]::Escape($_) }).Count -gt 0)
-            if ($isExcluded) { continue }
-            $repoPath = Convert-ToRepoRelativePath -Path $relativePath
-            if ($trackedPaths.Contains($repoPath)) { $pathsToUntrack.Add($repoPath) }
-        }
+        $pathsToUntrack = [System.Collections.Generic.List[string]]::new([string[]]@($indexRemovals))
         for ($offset = 0; $offset -lt $pathsToUntrack.Count; $offset += 50) {
             $batch = @($pathsToUntrack.GetRange($offset, [Math]::Min(50, $pathsToUntrack.Count - $offset)))
             # Native commands do not automatically honor ErrorActionPreference.

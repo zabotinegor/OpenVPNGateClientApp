@@ -23,7 +23,7 @@ but read only the sections needed for this sync; do not automatically load
 the complete shared policy file or unrelated registries.
 
 The skill's hard limits apply to every execution: stay on the current branch,
-never stage/commit/push, do not mutate protected root Markdown without both
+never commit/push, stage nothing by hand, do not mutate protected root Markdown without both
 approval and `-AllowRootMdSync`, never delete the Agent Sync installer or
 hide branch guards, never delegate sync, and never use an unsupported task
 launcher or unauthenticated manual fallback.

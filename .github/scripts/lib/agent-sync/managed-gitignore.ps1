@@ -6,49 +6,81 @@
     Dot-sourced by sync-agent-assets.ps1; not an entry point.
 #>
 
+# The first marker of each list is written; the others are older spellings that are recognised and replaced.
+$syncedIgnoreBegin = @('# BEGIN synced-agent-assets', '# BEGIN synced-copilot-assets')
+$syncedIgnoreEnd = @('# END synced-agent-assets', '# END synced-copilot-assets')
+$transientIgnoreBegin = @('# BEGIN transient-agent-artifacts', '# BEGIN transient-copilot-artifacts')
+$transientIgnoreEnd = @('# END transient-agent-artifacts', '# END transient-copilot-artifacts')
+
+function Get-ManagedGitignoreSpans {
+    <#
+        Line ranges of the managed blocks of one kind. A marker without its partner, or a block inside a block,
+        leaves no way to tell sync's lines from the owner's, so it is an error.
+    #>
+    param([string[]]$Lines, [string[]]$BeginMarkers, [string[]]$EndMarkers)
+
+    $start = -1
+    for ($index = 0; $index -lt $Lines.Count; $index++) {
+        if ($Lines[$index] -in $BeginMarkers) {
+            if ($start -ge 0) { throw ".gitignore line $($index + 1): a second '$($Lines[$index])' before the block closed. Nothing was changed; repair the markers." }
+            $start = $index
+        } elseif ($Lines[$index] -in $EndMarkers) {
+            if ($start -lt 0) { throw ".gitignore line $($index + 1): '$($Lines[$index])' without its begin marker. Nothing was changed; repair the markers." }
+            [pscustomobject]@{ Start = $start; End = $index }
+            $start = -1
+        }
+    }
+    if ($start -ge 0) { throw ".gitignore line $($start + 1): '$($Lines[$start])' is never closed. Nothing was changed; repair the markers." }
+}
+
+function Assert-ManagedGitignoreMarkers {
+    <# Run before the first write of a sync. #>
+    param([string]$Root, [string[]]$BlockedPatterns = @())
+
+    $path = Join-Path $Root '.gitignore'
+    if (-not (Test-Path -LiteralPath $path)) { return }
+    $lines = @(Get-Content -LiteralPath $path -Encoding UTF8)
+    foreach ($blockedPattern in $BlockedPatterns) {
+        if ($lines -contains $blockedPattern) {
+            throw ".gitignore contains blocked broad pattern '$blockedPattern'. Use exact synced file paths only."
+        }
+    }
+    $spans = @(Get-ManagedGitignoreSpans -Lines $lines -BeginMarkers $syncedIgnoreBegin -EndMarkers $syncedIgnoreEnd) +
+        @(Get-ManagedGitignoreSpans -Lines $lines -BeginMarkers $transientIgnoreBegin -EndMarkers $transientIgnoreEnd)
+    $closedAt = -1
+    foreach ($span in ($spans | Sort-Object Start)) {
+        if ($span.Start -le $closedAt) { throw ".gitignore line $($span.Start + 1): this managed block overlaps another one. Nothing was changed; repair the markers." }
+        $closedAt = $span.End
+    }
+}
+
 function Update-ManagedGitignoreBlock {
     <#
-        Replaces the managed block with $Entries; nothing is written with -DryRun. The first marker of each
-        list is written, the others are older spellings that are recognised and replaced.
+        Puts $Entries where the managed block already is, or appends it; every other line keeps its place and the
+        file keeps its line ending. Nothing is written with -DryRun.
     #>
     param([string]$Path, [string[]]$Existing, [string[]]$BeginMarkers, [string[]]$EndMarkers, [string[]]$Entries)
 
-    $next = New-Object System.Collections.Generic.List[string]
-    $insideManagedBlock = $false
-    foreach ($line in $Existing) {
-        if ($line -in $BeginMarkers) {
-            $insideManagedBlock = $true
-            # Drop the separator blank line(s) a previous sync added before the
-            # block, so re-syncs do not accumulate blank lines mid-file.
-            while ($next.Count -gt 0 -and $next[$next.Count - 1] -eq '') {
-                $next.RemoveAt($next.Count - 1)
-            }
-            continue
-        }
-
-        if ($insideManagedBlock) {
-            if ($line -in $EndMarkers) {
-                $insideManagedBlock = $false
-            }
-            continue
-        }
-
-        $next.Add($line)
+    $spans = @(Get-ManagedGitignoreSpans -Lines $Existing -BeginMarkers $BeginMarkers -EndMarkers $EndMarkers)
+    $managed = @($BeginMarkers[0]) + @($Entries) + @($EndMarkers[0])
+    $next = [System.Collections.Generic.List[string]]::new()
+    for ($index = 0; $index -lt $Existing.Count; $index++) {
+        $span = $spans | Where-Object { $index -ge $_.Start -and $index -le $_.End } | Select-Object -First 1
+        if (-not $span) { $next.Add($Existing[$index]); continue }
+        if ($span.Start -eq $spans[0].Start -and $index -eq $span.Start) { $next.AddRange([string[]]$managed) }
+    }
+    if ($spans.Count -eq 0) {
+        if ($next.Count -gt 0 -and $next[$next.Count - 1] -ne '') { $next.Add('') }
+        $next.AddRange([string[]]$managed)
     }
 
     if (-not $DryRun) {
-        while ($next.Count -gt 0 -and $next[$next.Count - 1] -eq '') {
-            $next.RemoveAt($next.Count - 1)
+        $newLine = "`r`n"
+        if (Test-Path -LiteralPath $Path) {
+            $text = [IO.File]::ReadAllText($Path)
+            if ($text.Contains("`n") -and -not $text.Contains("`r`n")) { $newLine = "`n" }
         }
-
-        $next.Add('')
-        $next.Add($BeginMarkers[0])
-        foreach ($entry in $Entries) {
-            $next.Add($entry)
-        }
-        $next.Add($EndMarkers[0])
-
-        Write-AllLinesUtf8WithRetry -Path $Path -Lines @($next)
+        Write-AllLinesUtf8WithRetry -Path $Path -Lines @($next) -NewLine $newLine
     }
 }
 
@@ -57,32 +89,32 @@ function Set-ExactGitignoreEntries {
         [string]$Root,
         [string[]]$RelativePaths,
         [string[]]$ExcludePattern,
-        [string[]]$BlockedPatterns = @()
+        # A scoped sync owns only the entries inside its scope. Empty means a full sync.
+        [string[]]$Scope = @()
     )
 
     $gitignorePath = Join-Path $Root '.gitignore'
-    $beginMarkers = @('# BEGIN synced-agent-assets', '# BEGIN synced-copilot-assets')
-    $endMarkers = @('# END synced-agent-assets', '# END synced-copilot-assets')
     $existing = @()
     if (Test-Path -LiteralPath $gitignorePath) {
         $existing = @(Get-Content -LiteralPath $gitignorePath -Encoding UTF8)
     }
 
-    foreach ($blockedPattern in $BlockedPatterns) {
-        if ($existing -contains $blockedPattern) {
-            throw ".gitignore contains blocked broad pattern '$blockedPattern'. Use exact synced file paths only."
+    $literalExcludes = @(foreach ($pattern in $ExcludePattern) { [regex]::Escape($pattern) })
+    $entries = @(foreach ($relativePath in $RelativePaths) {
+        if (-not (Test-AnyPatternMatch -Value $relativePath -Patterns $literalExcludes)) { '/' + (Convert-ToRepoRelativePath -Path $relativePath) }
+    })
+
+    if ($Scope.Count -gt 0) {
+        $kept = foreach ($span in @(Get-ManagedGitignoreSpans -Lines $existing -BeginMarkers $syncedIgnoreBegin -EndMarkers $syncedIgnoreEnd)) {
+            for ($index = $span.Start + 1; $index -lt $span.End; $index++) {
+                if ($existing[$index] -and -not (Test-PathInSyncScope -Path $existing[$index].TrimStart('/') -Scope $Scope)) { $existing[$index] }
+            }
         }
+        $entries = @($entries) + @($kept)
     }
+    $entries = @($entries | Sort-Object -Unique)
 
-    $entries = $RelativePaths |
-        Where-Object {
-            $relativePath = $_
-            (@($ExcludePattern | Where-Object { $relativePath -match [regex]::Escape($_) }).Count -eq 0)
-        } |
-        ForEach-Object { '/' + (Convert-ToRepoRelativePath -Path $_) } |
-        Sort-Object -Unique
-
-    Update-ManagedGitignoreBlock -Path $gitignorePath -Existing $existing -BeginMarkers $beginMarkers -EndMarkers $endMarkers -Entries $entries
+    Update-ManagedGitignoreBlock -Path $gitignorePath -Existing $existing -BeginMarkers $syncedIgnoreBegin -EndMarkers $syncedIgnoreEnd -Entries $entries
 
     return $entries.Count
 }
@@ -91,8 +123,6 @@ function Set-TransientCopilotArtifactGitignoreEntries {
     param([string]$Root, [string[]]$AdditionalEntries = @())
 
     $gitignorePath = Join-Path $Root '.gitignore'
-    $beginMarkers = @('# BEGIN transient-agent-artifacts', '# BEGIN transient-copilot-artifacts')
-    $endMarkers = @('# END transient-agent-artifacts', '# END transient-copilot-artifacts')
     $entries = @(
         '*_HANDOFF*.md',
         '*_PROMPT*.md',
@@ -155,7 +185,7 @@ function Set-TransientCopilotArtifactGitignoreEntries {
         $existing = @(Get-Content -LiteralPath $gitignorePath -Encoding UTF8)
     }
 
-    Update-ManagedGitignoreBlock -Path $gitignorePath -Existing $existing -BeginMarkers $beginMarkers -EndMarkers $endMarkers -Entries $entries
+    Update-ManagedGitignoreBlock -Path $gitignorePath -Existing $existing -BeginMarkers $transientIgnoreBegin -EndMarkers $transientIgnoreEnd -Entries $entries
 
     return $entries.Count
 }

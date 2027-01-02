@@ -14,12 +14,11 @@ case "$branch" in
 esac
 
 # This gate only applies when Claude session recovery is enabled and the
-# commit is being made by Claude Code. When recovery is off (the default),
-# AGENTS.md ("Session Recovery Rules") guarantees no tools are gated on
-# recovery state; a stale high-usedPercentage session.json left over from a
-# prior run must not block commits, and non-Claude runtimes never consumed
-# the session-recovery scripts this gate directs users toward in the first
-# place.
+# commit is being made by Claude Code. Recovery is off by default, and while
+# it is off no commit is gated on recovery state; a stale high-usedPercentage
+# session.json left over from a prior run must not block commits, and
+# non-Claude runtimes never consumed the session-recovery scripts this gate
+# directs users toward in the first place.
 config_file="$root/.copilottools/config.json"
 recovery_enabled="false"
 if [ -f "$config_file" ]; then

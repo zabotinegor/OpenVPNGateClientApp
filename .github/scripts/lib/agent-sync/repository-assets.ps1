@@ -74,6 +74,79 @@ function Get-ValidatedRepositoryAssetPaths {
     return $paths
 }
 
+function Get-SourceEntryRealPath {
+    # Final path of an existing entry with every link resolved, or $null when it cannot be opened.
+    param([string]$Path)
+    if (-not $IsWindows) { return $null }
+    if (-not ('AgentSyncSourceScan.NativePath' -as [type])) {
+        Add-Type -Namespace AgentSyncSourceScan -Name NativePath -MemberDefinition @'
+[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+public static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFileW(string name, uint access, uint share, System.IntPtr security, uint disposition, uint flags, System.IntPtr template);
+[System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, SetLastError = true)]
+public static extern uint GetFinalPathNameByHandleW(Microsoft.Win32.SafeHandles.SafeFileHandle handle, System.Text.StringBuilder buffer, uint length, uint flags);
+'@
+    }
+    # Query-only access, all sharing, open existing, backup semantics (also opens directories); the entry is followed.
+    $handle = [AgentSyncSourceScan.NativePath]::CreateFileW($Path, 0, 7, [IntPtr]::Zero, 3, 0x02000000, [IntPtr]::Zero)
+    try {
+        if ($handle.IsInvalid) { return $null }
+        $buffer = [Text.StringBuilder]::new(32768)
+        if ([AgentSyncSourceScan.NativePath]::GetFinalPathNameByHandleW($handle, $buffer, [uint32]$buffer.Capacity, 0) -eq 0) { return $null }
+    } finally { $handle.Dispose() }
+    $final = $buffer.ToString()
+    if ($final.StartsWith('\\?\UNC\', [StringComparison]::Ordinal)) { return '\\' + $final.Substring(8) }
+    if ($final.StartsWith('\\?\', [StringComparison]::Ordinal)) { return $final.Substring(4) }
+    $final
+}
+
+function Test-PathIsUnderRoot {
+    param([string]$Path, [string]$Root)
+    $base = $Root.Replace('/', '\').TrimEnd('\')
+    $candidate = $Path.Replace('/', '\').TrimEnd('\')
+    $candidate.Equals($base, [StringComparison]::OrdinalIgnoreCase) -or
+        $candidate.StartsWith($base + '\', [StringComparison]::OrdinalIgnoreCase)
+}
+
+function Test-SourceEntryIsLink {
+    # True when the scan must refuse the entry. Symbolic links and junctions are always refused. Any other
+    # reparse entry (cloud-files placeholder, deduplicated file, ...) is read only when its real path stays
+    # inside the scan root; an unresolvable path or one that leaves the root is refused.
+    param($Item, [string]$Root, [scriptblock]$ResolvePath = { param($Path) Get-SourceEntryRealPath -Path $Path })
+    if (-not ($Item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return $false }
+    if ([string]$Item.LinkType -in @('SymbolicLink', 'Junction')) { return $true }
+    try {
+        $target = [string](& $ResolvePath $Item.FullName)
+        $realRoot = [string](& $ResolvePath $Root)
+    } catch { return $true }
+    if ([string]::IsNullOrWhiteSpace($target) -or [string]::IsNullOrWhiteSpace($realRoot)) { return $true }
+    -not (Test-PathIsUnderRoot -Path $target -Root $realRoot)
+}
+
+function Get-SourceSpellings {
+    # The source tree is the truth: no manifest, scope or folder list may hide a file that is still there.
+    param([string]$Root, [string]$Path)
+    $items = @(Get-Item -LiteralPath $Root -Force -ErrorAction Stop)
+    $rootPath = $items[0].FullName
+    $rootLength = $rootPath.TrimEnd('\', '/').Length + 1
+    # A link can lead out of the checkout or hide a file, so none is followed or believed. An entry whose
+    # link state cannot be read is refused with the same message instead of surfacing a raw exception.
+    $rejectLinks = {
+        $refused = try { @($items | Where-Object { Test-SourceEntryIsLink -Item $_ -Root $rootPath }).Count -gt 0 } catch { $true }
+        if ($refused) {
+            throw "Canonical source ownership path must not traverse a link: $Path"
+        }
+    }
+    . $rejectLinks
+    foreach ($segment in $Path.Split('/')) {
+        $items = @($items | Where-Object PSIsContainer |
+            ForEach-Object { Get-ChildItem -LiteralPath $_.FullName -Force -ErrorAction Stop } |
+            Where-Object Name -ieq $segment)
+        . $rejectLinks
+    }
+    $items | Where-Object { -not $_.PSIsContainer } |
+        ForEach-Object { $_.FullName.Substring($rootLength).Replace('\', '/') }
+}
+
 function Get-RepositoryOwnedAssets {
     param([string]$TargetRoot, [string]$SourceRoot, $Distribution, [string]$ExpectedRepository)
     if (Test-Path -LiteralPath (Join-Path $SourceRoot '.github/repository-assets.json')) {
@@ -88,15 +161,11 @@ function Get-RepositoryOwnedAssets {
                 $_.PSObject.Properties['paths'] -and $_.repository -ieq $ExpectedRepository
         } | ForEach-Object { $_.paths })
     }
-    # Check case-insensitive collisions across the complete source; the
-    # authorized spelling must match both the source and the declaration.
-    $canonical = Get-RelativeFileMap -Root $SourceRoot -ScopePaths @(
-        '.github/skills', '.github/agents', '.claude/agents', '.claude/commands',
-        '.agents/skills', '.codex/agents'
-    )
+    # Check case-insensitive collisions against the source; the authorized
+    # spelling must match both the source and the declaration.
     foreach ($path in $paths) {
-        if ($canonical.ContainsKey($path) -and
-            ($path -cnotin $canonical.Keys -or $path -cnotin $transferable)) {
+        $found = @(Get-SourceSpellings -Root $SourceRoot -Path $path)
+        if ($found.Count -gt 0 -and ($path -cnotin $transferable -or ($found -join "`n") -cne $path)) {
             throw "Repository-owned asset conflicts with canonical source without transfer authorization: $path"
         }
     }

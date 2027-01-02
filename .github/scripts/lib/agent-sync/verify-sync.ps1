@@ -8,10 +8,11 @@
 #>
 
 function Test-SynchronizedFiles {
+    $canonicalSkillHashes = [ordered]@{}
     if (-not $DryRun) {
         $postTargetFiles = Get-RelativeFileMap -Root $targetRootResolved -ScopePaths $normalizedScope
         foreach ($relativePath in ($sourceFiles.Keys | Sort-Object)) {
-            $isMergeJson = @($normalizedMergeJsonPaths | Where-Object { $_ -ieq $relativePath }).Count -gt 0
+            $isMergeJson = $normalizedMergeJsonPaths -contains $relativePath
             if ($isMergeJson) {
                 $verifyResult = Merge-JsonSettings `
                     -SourcePath $sourceFiles[$relativePath] `
@@ -30,7 +31,7 @@ function Test-SynchronizedFiles {
 
             # Runtime config merges intentionally preserve target-only settings, so the target is
             # verified against the adapter's own expected merge result, not the raw source bytes.
-            $verifyConfigMerge = $distribution.configMerges | Where-Object { $_.path -ieq $relativePath } | Select-Object -First 1
+            $verifyConfigMerge = if ($distribution.configMerges.Count -gt 0) { $distribution.configMerges | Where-Object { $_.path -ieq $relativePath } | Select-Object -First 1 }
             if ($null -ne $verifyConfigMerge) {
                 $verifyAdapter = Resolve-SourceAdapterScript -SourceRoot $tempRoot -AdapterPath ([string]$verifyConfigMerge.adapterScript) -Label 'Config merge'
                 $verifyOutput = Invoke-ExternalCommand -FilePath 'pwsh' -Arguments @('-NoProfile','-NonInteractive','-File',$verifyAdapter,'-SourcePath',$sourceFiles[$relativePath],'-TargetPath',$postTargetFiles[$relativePath]) -FailureMessage "Config merge adapter failed while verifying '$relativePath'."
@@ -40,7 +41,7 @@ function Test-SynchronizedFiles {
                 continue
             }
 
-            $isRootMd = @($protectedRootMdPaths | Where-Object { $_ -ieq $relativePath }).Count -gt 0
+            $isRootMd = $protectedRootMdPaths -contains $relativePath
             if ($isRootMd -and $AllowRootMdSync) {
                 $check = Set-FileSectionByMarkers -TargetPath $postTargetFiles[$relativePath] -SourceSectionPath $sourceFiles[$relativePath] -DryRun
                 if ($check.changed) {
@@ -49,10 +50,12 @@ function Test-SynchronizedFiles {
                 continue
             }
 
-            $sourceHash = (Get-FileHash -LiteralPath $sourceFiles[$relativePath] -Algorithm SHA256).Hash
-            $targetHash = (Get-FileHash -LiteralPath $postTargetFiles[$relativePath] -Algorithm SHA256).Hash
+            $sourceHash = Get-FileSha256 -Path $sourceFiles[$relativePath]
+            $targetHash = Get-FileSha256 -Path $postTargetFiles[$relativePath]
             if ($sourceHash -ne $targetHash) {
                 $mismatches.Add($relativePath)
+            } elseif ($relativePath -cmatch '^\.github/skills/([a-z0-9][a-z0-9-]*)/SKILL\.md$') {
+                $canonicalSkillHashes[$Matches[1]] = $sourceHash
             }
         }
     }
@@ -71,6 +74,7 @@ function Save-AssetLock {
             sourceRepo = $SourceRepo
             sourceRef = $SourceRef
             sourceRevision = $sourceCommit
+            canonicalSkillHashes = $canonicalSkillHashes
             manifestHash = (Get-RuntimeLayerHash -Root $targetRootResolved)
             managedGitignoreHash = $managedIgnoreHash
             repositoryAssetsHash = (Get-RepositoryAssetsHash -Root $targetRootResolved)
@@ -114,6 +118,7 @@ function Write-SyncReport {
         gitignoreExactEntryCount = $gitignoreEntryCount
         transientGitignoreEntryCount = $transientGitignoreEntryCount
         gitHooksConfiguration = $gitHooksConfiguration
+        indexRemovals = @($indexRemovals)
         forbiddenArtifacts = @($forbiddenArtifacts)
         nestedSdlcStatusFiles = @($nestedSdlcStatusFiles)
         verification = $(if ($mismatches.Count -eq 0) { 'passed' } else { 'failed' })

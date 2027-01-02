@@ -17,10 +17,13 @@ function Get-TrustedSyncRepository {
         $rc = $LASTEXITCODE
     } finally { $ErrorActionPreference = $prev }
     if ($rc -eq 1 -and $values.Count -eq 0) { return '' }
-    if ($rc -ne 0 -or $values.Count -ne 1 -or $values[0] -cnotmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') {
+    # Two first syncs of linked worktrees can both add the same binding; identical rows are one binding,
+    # any differing or invalid row still fails closed.
+    $distinct = @($values | Sort-Object -Unique -CaseSensitive)
+    if ($rc -ne 0 -or $distinct.Count -ne 1 -or $distinct[0] -cnotmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') {
         throw 'Trusted repository binding is invalid or ambiguous. Reconcile this clone before syncing.'
     }
-    return $values[0]
+    return $distinct[0]
 }
 
 function Resolve-TrustedSyncRepository {

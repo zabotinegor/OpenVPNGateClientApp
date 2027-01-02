@@ -41,7 +41,7 @@ repo-relative file names). Every declared file must be present and Git-tracked.
 The declaration cannot cover scripts, hooks, global settings or runtime registries.
 A path still present in the canonical source requires a temporary, source-owned
 `transferableAssets` grant for that exact repository and path in the distribution
-manifest. In each new clone, the trusted caller supplies the independently
+manifest. While a canonical copy still overlaps, the trusted caller supplies the independently
 verified `-ExpectedRepository` on the first preview and full apply. A successful
 full apply records the binding in this clone’s Git metadata, not in product
 files. Linked worktrees and refresh reuse it; a missing or foreign binding
@@ -52,7 +52,7 @@ The ownership manifest invalidates the freshness lock when changed. Run a
 compatible bootstrap before checking out or syncing an ownership-transfer PR;
 merge and distribute the consumer-owned assets before retiring the shared copies.
 Remove the temporary transfer entries with the shared assets. Scope requests
-containing only consumer-owned files are not managed sync requests.
+containing only consumer-owned files are not managed sync requests. Retired, non-overlapping assets do not themselves require an identity binding; any independent product-profile identity requirements still apply.
 
 CopilotTools test assets are **source-only, not copied at all**:
 `.github/scripts/test-*`, `.github/scripts/run-all-tests.ps1`, and
@@ -63,6 +63,14 @@ Agent Sync owns the exact `.gitignore` projections: the synced-assets block
 covers all non-bootstrap files from the effective source/runtime manifest,
 with obsolete entries pruned; the transient block contains unique per-machine
 state patterns. Preserve client-specific ignore rules outside these blocks.
+What a sync may change in `.gitignore` and the index, and nothing more:
+- the lines between its own paired markers, rewritten where the block already is (appended when absent), keeping the
+  file's line ending; a scoped sync replaces only the entries inside its scope;
+- `git rm --cached` on synced, ignored files that are still tracked (listed as `indexRemovals`, also by `-DryRun`);
+  the files stay on disk, and the staged removal is left for the owner to commit. Merged JSON and config files and
+  root markdown are never untracked.
+It refuses before writing anything when a marker is unpaired, nested or overlapping, a blocked broad pattern is
+present, or a file it would untrack has staged changes or edits that differ from the source.
 Never broad-ignore agent directories or native branch protection. A formerly
 tracked infrastructure test needs an explicit client commit to remove it
 from the Git index: an ignore rule alone cannot untrack an indexed file.
@@ -99,8 +107,9 @@ root Markdown. Otherwise leave protected root Markdown unchanged.
   lease holders cannot block a sync. An interruption is recovered by rerunning
   the sync. See [agents-core-rules](../shared/agents-core-rules.md).
 - **Current branch only:** Inspect target branch and worktree. Never create,
-  switch, check out or reset a branch; never stage, commit or push target
-  changes. This holds even if sync fails.
+  switch, check out or reset a branch; never commit or push target changes,
+  and stage nothing by hand (the sync script itself stages only the removal of
+  synced files that are now ignored). This holds even if sync fails.
 - **Source attestation:** Resolve configured `SourceRepo`/`SourceRef` to an
   exact CopilotTools Git source commit before touching files. Without a
   verifiable revision and source content, stop.
@@ -139,9 +148,15 @@ root Markdown. Otherwise leave protected root Markdown unchanged.
    authorized `-ExpectedRepository owner/name` to **both** commands. Never
    take this identity from the profile or a mutable checkout remote. Missing
    or mismatched identity and malformed profiles stop the sync before writes.
-   The profile value remains client-owned and its raw JSON is preserved; the
-   surrounding config may still receive synchronized defaults. Consumers
-   without a profile keep the existing behavior.
+   The profile value remains client-owned and its raw JSON is preserved when
+   the config is strict JSON; the surrounding config may still receive
+   synchronized defaults. Consumers without a profile keep the existing
+   behavior. Client JSON may hold comments and trailing commas: they are read,
+   but a file the sync has to rewrite loses them, and the profile is then
+   written with the same values as compact JSON. An unreadable config stops
+   the sync naming the file, line and position, never a value of the file. A config whose root is
+   not one JSON object (an array, a scalar, null) stops the sync naming the
+   file and saying so.
    A trusted caller may pass the same explicit identity to
    `refresh-agent-assets.ps1`; its child refresh and bounded repair carry
    that argument, never deriving it from the sync result.
@@ -199,7 +214,7 @@ every verification it could not perform.
 - Never weaken branch protection, session exemption, scope boundaries,
   private config handling, safe deletion or post-sync verification.
 - Never add broad ignore patterns such as `/.github/scripts/**`,
-  `/.github/skills/**`, `/.github/agents/**` or `/.codex/agents/**`.
+  `/.github/skills/**` or `/.github/agents/**`.
 - Never create handoff/prompt Markdown artifacts, and do not bypass a failed
   deterministic sync by committing, switching branch or inventing a workaround.
 - Keep client-specific README/AGENTS text outside approved governance markers.

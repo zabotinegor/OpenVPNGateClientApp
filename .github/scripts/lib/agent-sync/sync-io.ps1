@@ -105,7 +105,8 @@ function Write-AllLinesUtf8WithRetry {
         [string]$Path,
         [string[]]$Lines,
         [int]$MaxAttempts = 5,
-        [int]$DelayMs = 150
+        [int]$DelayMs = 150,
+        [string]$NewLine = "`r`n"
     )
 
     $directory = Split-Path -Parent $Path
@@ -113,9 +114,9 @@ function Write-AllLinesUtf8WithRetry {
         New-Item -ItemType Directory -Path $directory -Force | Out-Null
     }
 
-    $content = [string]::Join("`r`n", $Lines)
+    $content = [string]::Join($NewLine, $Lines)
     if ($Lines.Count -gt 0) {
-        $content += "`r`n"
+        $content += $NewLine
     }
 
     $attempt = 0
@@ -156,6 +157,26 @@ function Get-RelativePath {
     return $pathFullPath.Substring($rootFullPath.Length)
 }
 
+# The per-file tests below run for every synchronized file, several times in one sync: a pipeline and a cmdlet
+# call per file and pattern cost seconds on a slow computer.
+function Test-AnyPatternMatch {
+    param([string]$Value, [string[]]$Patterns)
+    foreach ($pattern in $Patterns) { if ($Value -match $pattern) { return $true } }
+    return $false
+}
+
+function Get-FileSha256 {
+    # Same text as (Get-FileHash -Algorithm SHA256).Hash.
+    param([Parameter(Mandatory)][string]$Path)
+    $stream = [IO.File]::OpenRead($Path)
+    try {
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try { return [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '') }
+        finally { $sha.Dispose() }
+    }
+    finally { $stream.Dispose() }
+}
+
 function Get-RelativeFileMap {
     param(
         [string]$Root,
@@ -172,14 +193,14 @@ function Get-RelativeFileMap {
 
         if (Test-Path -LiteralPath $absoluteScope -PathType Leaf) {
             $relative = Convert-ToRepoRelativePath -Path (Get-RelativePath -Root $Root -Path $absoluteScope)
-            if (@($ExcludePattern | Where-Object { $relative -match $_ }).Count -eq 0) {
+            if (-not (Test-AnyPatternMatch -Value $relative -Patterns $ExcludePattern)) {
                 $map[$relative] = $absoluteScope
             }
         } else {
-            Get-ChildItem -LiteralPath $absoluteScope -File -Recurse | ForEach-Object {
-                $relative = Convert-ToRepoRelativePath -Path (Get-RelativePath -Root $Root -Path $_.FullName)
-                if (@($ExcludePattern | Where-Object { $relative -match $_ }).Count -eq 0) {
-                    $map[$relative] = $_.FullName
+            foreach ($file in @(Get-ChildItem -LiteralPath $absoluteScope -File -Recurse)) {
+                $relative = Convert-ToRepoRelativePath -Path (Get-RelativePath -Root $Root -Path $file.FullName)
+                if (-not (Test-AnyPatternMatch -Value $relative -Patterns $ExcludePattern)) {
+                    $map[$relative] = $file.FullName
                 }
             }
         }
