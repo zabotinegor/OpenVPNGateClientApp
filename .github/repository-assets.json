@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "paths": [
+    ".github/skills/update-engine/SKILL.md",
+    ".github/skills/update-engine/references/engine-update-checklist.md",
+    ".github/agents/update-engine.agent.md",
+    ".claude/commands/update-engine.md",
+    ".claude/agents/update-engine.md",
+    ".agents/skills/update-engine/SKILL.md",
+    ".codex/agents/update-engine.toml"
+  ]
+}

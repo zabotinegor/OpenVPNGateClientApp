@@ -44,8 +44,9 @@ bypass the deterministic script: report its error instead.
    minus protected exclusions, that source bytes match for **every** changed
    file and that no unexpected untracked paths remain. If a path remains
    tracked despite a new ignore rule, **report** that it must be untracked
-   by the repository owner; Agent Sync itself never runs `git rm --cached`
-   because it must not stage changes.
+   by the repository owner; the manual fallback never runs `git rm --cached`
+   (only the sync script does, after refusing on staged changes). Keep the
+   block where it is, and stop on an unpaired or nested marker.
 6. Preserve local config merge semantics, installed trusted Git hooks outside
    the checkout, runtime post-sync verification and source-only marker
    exclusion. If a required operation cannot be accomplished without a

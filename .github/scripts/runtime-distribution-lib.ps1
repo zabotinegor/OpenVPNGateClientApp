@@ -120,8 +120,20 @@ function Get-CopilotToolsDistribution {
         })
     }
 
+    # Files Agent Sync itself shipped in an earlier version and no longer ships. Only these exact files are removed from a
+    # client; unmanaged files are never touched, only reported while they exist.
+    # Both keys are optional: a worktree can hold this library with an older local manifest until its next sync.
+    $retired = @{}
+    foreach ($key in 'retiredFiles', 'retiredUnmanagedFiles') {
+        $retired[$key] = @(if ($config.PSObject.Properties[$key]) { $config.$key })
+    }
+    $retiredFiles = @($retired.retiredFiles | Where-Object { $_ } | ForEach-Object { ConvertTo-CopilotToolsRepoPath ([string]$_) })
+    $retiredUnmanagedFiles = @($retired.retiredUnmanagedFiles | Where-Object { $_ } | ForEach-Object { ConvertTo-CopilotToolsRepoPath ([string]$_) })
+
     return [pscustomobject]@{
         config=$config
+        retiredFiles=@($retiredFiles)
+        retiredUnmanagedFiles=@($retiredUnmanagedFiles)
         runtimes=@($runtimeEntries)
         allAssets=@($allAssets | Where-Object { $_ } | Select-Object -Unique)
         mergeJsonPaths=@($mergeJsonPaths | Where-Object { $_ } | Select-Object -Unique)
@@ -138,11 +150,16 @@ function Resolve-CopilotToolsAssetCategory {
     param([Parameter(Mandatory)][object]$Distribution, [Parameter(Mandatory)][string]$Path)
     $bestName = 'shared'
     $bestLength = -1
+    # Called once for every reported file: compared here directly, because the category assets are already
+    # normalized and three function calls per file and asset cost seconds in a first install.
+    $normalizedPath = ConvertTo-CopilotToolsRepoPath $Path
     foreach ($category in @($Distribution.categories)) {
         foreach ($asset in @($category.assets)) {
-            if ((Test-CopilotToolsPathWithinAsset -Path $Path -Asset ([string]$asset)) -and ([string]$asset).Length -gt $bestLength) {
+            $candidate = [string]$asset
+            if ($candidate.Length -gt $bestLength -and
+                ($normalizedPath -ieq $candidate -or $normalizedPath.StartsWith("$candidate/", [StringComparison]::OrdinalIgnoreCase))) {
                 $bestName = [string]$category.name
-                $bestLength = ([string]$asset).Length
+                $bestLength = $candidate.Length
             }
         }
     }

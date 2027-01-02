@@ -17,9 +17,26 @@
 # loud and closed instead: without pwsh, deny the command with a clear reason
 # rather than silently letting it through.
 #
-# This entrypoint relies on the hook's declared "cwd": "." - it is always
-# launched from the repository root, matching every other hook command here.
 set -eu
+
+deny() {
+    printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"protect-agent-git-command: '"$1"'"}}'
+    exit 0
+}
+
+# Locate the companion next to this shim without changing the hook's cwd.
+# Claude may invoke the hook while a command is scoped to a subdirectory.
+case "$0" in
+    */*) shim_parent=${0%/*}; shim_parent=${shim_parent:-/} ;;
+    *) shim_parent=. ;;
+esac
+if ! shim_dir=$(CDPATH= cd -- "$shim_parent" && pwd -P); then
+    deny 'could not resolve the guard directory; refusing to run unguarded.'
+fi
+guard=$shim_dir/protect-agent-git-command.ps1
+if [ ! -f "$guard" ] || [ ! -r "$guard" ]; then
+    deny 'the companion protect-agent-git-command.ps1 is missing or unreadable; refusing to run unguarded.'
+fi
 
 if command -v pwsh >/dev/null 2>&1; then
     # -Shell bash tells the guard which grammar the command line it is about to
@@ -29,7 +46,11 @@ if command -v pwsh >/dev/null 2>&1; then
     # command ends and the next begins. The guard also reads the payload's
     # tool_name and defaults to the stricter PowerShell rules, so this is a hint,
     # not a requirement.
-    exec pwsh -NoProfile -NonInteractive -File .github/scripts/protect-agent-git-command.ps1 -Shell bash
+    if result=$(pwsh -NoProfile -NonInteractive -File "$guard" -Shell bash) && [ -n "$result" ]; then
+        printf '%s\n' "$result"
+        exit 0
+    fi
+    deny 'pwsh could not run the protected-branch guard; refusing to run unguarded.'
 fi
 
-printf '%s\n' '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"protect-agent-git-command: pwsh (PowerShell 7+) was not found on PATH, so the protected-branch guard cannot run on this host. Install pwsh (https://aka.ms/install-powershell) before running git commands here - refusing to allow this command ungated rather than letting it through unguarded."}}'
+deny 'pwsh (PowerShell 7+) was not found on PATH. Install pwsh (https://aka.ms/install-powershell) before running git commands here; refusing to run unguarded.'

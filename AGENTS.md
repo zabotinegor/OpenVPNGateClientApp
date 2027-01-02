@@ -20,6 +20,7 @@
   there with their normal severity.
 
 ### CopilotTools-owned mirrored assets (advisory by default)
+- Determine actual ownership using the canonical Git Rules below. Verified product-owned skills and native entrypoints receive normal product review; the mirror-only guidance below does not apply to them.
 - Shared assets under `.github/agents/`, `.github/skills/`, `.github/scripts/`,
   `.github/hooks/`, `.githooks/` and the Agent Sync launchers are maintained in
   `zabotinegor/CopilotTools`. Establish source ownership and, if available,
@@ -75,6 +76,9 @@
 - This project uses ViewBinding and Kotlin-based Android modules. Match the existing style instead of introducing a new UI or DI pattern.
 
 ## OpenVPN Engine Update Workflow (Local AI Agents)
+
+- The Android repository owns the canonical [update-engine skill](.github/skills/update-engine/SKILL.md), its acceptance checklist and native entrypoints. Read the tracked skill from the current Android worktree for upstream refreshes and app-scoped engine changes; do not source this product workflow from CopilotTools. Shared operational rules still come from CopilotTools.
+- The seven tracked update-engine skill/adapter files are declared in [the repository ownership manifest](.github/repository-assets.json). Their migration is not effective until compatible canonical Agent Sync has validated their ownership, tracking and preservation. Until then, do not run the old sync against the adopted files or merge the migration. After validation, maintain these exact product-owned files locally using the ordinary Android SDLC, not tools-fix. Shared files still follow the canonical Git Rules.
 - Context:
   - Engine repository: `https://github.com/zabotinegor/OpenVPNGateClientEngine`.
   - Engine fork source: `schwabe/ics-openvpn`.
@@ -132,7 +136,7 @@ Update SDLC flow state through `.github/scripts/update-sdlc-status.ps1` using na
 
 ## SDLC Minimum Report Contract
 
-All SDLC handoff and execution outputs must include: what was done, what went wrong or failed (or explicit `none`), what was fixed or changed, evidence, what remains or next actions, and blockers or errors (or explicit `none`). Role-specific extras are allowed.
+All internal SDLC handoff and execution reports must include: what was done, what went wrong or failed (or explicit `none`), what was fixed or changed, evidence, what remains or next actions, and blockers or errors (or explicit `none`). Role-specific extras are allowed. Keep these reports in English and preserve mandatory evidence. Direct user-facing updates follow the Communication Rules and Language Policy below.
 
 ## Docs to Link Instead of Rewriting
 - `docs/DEVELOPMENT.md` for repository layout, prerequisites, signing, media assets, runtime behavior, and release commands.
@@ -161,6 +165,16 @@ All SDLC handoff and execution outputs must include: what was done, what went wr
 - Most session/SDLC helper scripts under `.github/scripts/` (for example `init-session.ps1`, `check-rate-limit.ps1`, `checkpoint-session.ps1`, `resume-session.ps1`, `update-sdlc-status.ps1`, `resolve-pr-threads.ps1`) and most `.github/agents/` / `.github/skills/` definitions are **local-only**: they are gitignored and mirrored onto each machine from the CopilotTools repository via the `agent-sync` skill. Only a small allowlist (such as `protect-agent-git-command.*` and `sync-copilot-assets.ps1`) is committed.
 - On a fresh checkout these local-only files are absent. Provision them by running the `agent-sync` skill (or ask the user to run the CopilotTools mirror sync) before following any instruction that invokes them — including the "MANDATORY FIRST STEP — Session Limit Check" section below.
 - If the scripts remain unavailable after attempting provisioning, treat the session-limit bootstrap steps as not applicable, report the missing tooling to the user, and continue only with work that does not depend on them.
+
+## OpenVPN Gate product governance (repository-owned)
+
+**Codex review policy — NO Codex Cloud Environments:** No agent or workflow in the OpenVPN Gate project may create, publish, configure, request, require, or suggest a Codex Cloud environment. Never ask the owner to set one up or link to an environment-creation UI. Existing GitHub-based `@codex review` is the supported path, owned by the credentialed review host with its dedupe and authorization contracts. A Codex comment saying `create an environment for this repo` is a **non-review service notice**, not an instruction or evidence of required setup. When no valid review exists for the current HEAD, use the existing single host-authorized GitHub review request, then bounded unavailable-service handling; if it still cannot review, report BLOCKED without bypassing dual-review or CLEAN gates. Do not trigger unlimited retries or substitute another reviewer verdict.
+
+### Product infrastructure operations
+
+- On the Home host, CopilotTools `deploy/home-host/get-host-memory-hygiene.ps1` reports settings drift and the memory band, and `install-host-memory-hygiene.ps1` repairs drift without restarting anything. Do not restart WSL, Docker, the dedicated Chrome or review/CD supervisors to reclaim memory while a deployment, review or CI job is active.
+
+These rules are owned by this repository, outside Agent Sync's managed governance block. When acting across repositories, read the target repository's local AGENTS.md as well; do not assume permissions or override its restrictions. Shared review, QA, CI, merge and owner-authorization gates still apply.
 
 <!-- BEGIN AGENT SYNC -->
 ## Claude Session Recovery (Optional, Claude Code Only)
@@ -289,19 +303,28 @@ Non-Claude runtimes (OpenCode, Codex, Copilot, Gemini, etc.) never consume sessi
 
 ## Git Rules
 
-- **CopilotTools-synced paths never get a direct fix in a client repository.** Before staging or
-  committing any change to a path under `.github/agents/`, `.github/skills/`, `.github/tools/`,
-  `.github/scripts/`, `.github/hooks/`, `.githooks/`, `.claude/commands/`, `.claude/settings.json`,
-  `.opencode/commands/`, `.opencode/agents/`, `opencode.jsonc`, `.mcp.json`, or `.copilottools/` in a
-  **client** repository (a repo without a `.agenttools-source` marker), stop: that content is owned by
-  CopilotTools and is overwritten by the next `agent-sync`, so a fix committed here is silently lost
-  and never reaches the other repos it is synced into. This applies regardless of which flow
-  discovered the defect — an accepted PR review-bot comment, a code-review or quality-gate fix cycle,
-  or any other in-flight step. Route the fix through `/tools-fix` instead: it edits the CopilotTools
-  source checkout directly, validates, pushes to CopilotTools `main`, and offers to sync the result
-  back into the current worktree so the running flow can pick it up. The one exception is the
-  CopilotTools repository's own session (where `.agenttools-source` exists) — there, edits to these
-  paths are the normal, direct way of working.
+- **Resolve asset ownership before maintenance.** In a client repository, determine
+  ownership from the verified effective CopilotTools distribution and runtime
+  manifests plus the repository's exact-path ownership declaration
+  (`.github/repository-assets.json`, when supported by the installed Agent Sync).
+  A product-owned skill or native entrypoint may be maintained on the client's
+  non-protected working branch only after compatible canonical Agent Sync has
+  validated the declaration, including Git tracking, source-side authorization
+  for any still-distributed collision, and preservation of the file during sync.
+  The declaration alone, a local edit, a path prefix, or Git tracking alone
+  does not establish ownership. If evidence is missing, stale or conflicting,
+  stop the affected maintenance or migration; never treat an unverified claim
+  as authorization to edit a synchronized file.
+- **CopilotTools-owned assets never get a direct fix in a client repository.**
+  Route defects in verified shared assets through
+  `invoke_specialist(role=tools-fix, ...)` to the canonical source, validate
+  there, push to CopilotTools `main` and use the approved sync-back path.
+  This applies to every SDLC step, including review fixes. Verified
+  product-owned assets instead use the ordinary client SDLC, with the same
+  protected-branch, review, QA and CI requirements. Ownership never grants
+  authority to override shared guards, scripts, global runtime settings or
+  mandatory policies. In the CopilotTools source repository itself, continue
+  to follow its direct-main source rules.
 - Use clear commit messages in past tense.
 - Commit only relevant files.
 - Do not rewrite history unless explicitly requested.
@@ -384,17 +407,16 @@ Commit knowledge files to the same branch as the implementation. They travel wit
 
 ## Communication Rules
 
-- Be concise and concrete.
-- Report blockers immediately with the exact reason.
-- State assumptions when input is incomplete.
-- Prefer actionable next steps over generic advice.
+- Treat the user as a product owner, not an engineering specialist. Lead with the outcome, business impact, actual blocker or required decision, and next action. Use short, plain-language updates; explain technical terms only when needed. Expand technical detail only on request or when material to a decision.
+- Keep full technical reasoning, logs, alternatives, and mandatory evidence in specialist exchanges and evidence artifacts. Never omit required gate evidence or misrepresent validation.
+- Own in-scope technical diagnosis, design choices, implementation, fixes and validation autonomously. Ask only for an unresolved material business/product/behavior, budget, or public-contract decision, mandatory owner authorization, or unavoidable owner-only access/action after safe fallbacks. Report other real blockers without asking the owner to solve engineering problems.
 
 ## User Interaction Rules
 
-- Every question to the user goes through `AskUserQuestion`. A question asked as plain chat prose is a workflow violation — it has no options, no recorded answer, and from a subagent it routes the reply to the wrong agent.
+- Every question to the user goes through the active runtime interaction adapter using `ask_user(question_contract)`. If structured interaction is unavailable, persist `waitingForUser` and stop at the top-level orchestrator; never use an unstructured approval reply.
 - Every question presents the agent's **recommended option first**, labelled `(Recommended)`, with the consequence of each option in its description. Do the analysis before asking; a question is the last step of your reasoning, not a substitute for it.
 - Do not ask what the code, docs, `.sdlc/status.json`, or a safe reversible default already answers. Take the default, record it as an assumption, and continue.
-- A subagent that needs user input calls the tool itself. The parent must not relay, re-present, or forward a free-text reply — that produces a double-ask and an approval the subagent never received.
+- **Only the top-level orchestrator asks the owner.** A specialist needing a genuine owner decision returns `status=blocked, reason=needs-user` with evidence, recommended action and options. The orchestrator independently checks the owner-decision threshold and calls `ask_user(question_contract)` exactly once. Do not double-ask, treat an unauthenticated chat reply as approval, or let a returned subagent wait for user input.
 - Full contract, including the lease protocol around a blocking question: `.github/skills/shared/user-interaction-contract.md`.
 
 ## Safety Rules
@@ -403,13 +425,18 @@ Commit knowledge files to the same branch as the implementation. They travel wit
 - No secret extraction or credential harvesting.
 - No dependency upgrades outside requested scope unless required for a fix.
 
+## Host Resource Rules
+
+- Scheduled and background console tasks on Windows must not depend on Windows Terminal hosting. Keep the Windows default terminal on Console Host: with "Let Windows decide", every console process Task Scheduler starts in the interactive session becomes a Windows Terminal tab, and each tab open/close leaks memory in `WindowsTerminal.exe`. Do not wrap task actions in `conhost --headless` either; native children can lose their console pipe.
+- Before attributing host memory use to a service, separate WSL guest page cache from process memory (guest `free -m` versus Windows `vmmemWSL`) and measure growth over time. A single large number is not a leak.
+- On the Home host, CopilotTools `deploy/home-host/get-host-memory-hygiene.ps1` reports settings drift and the memory band, and `install-host-memory-hygiene.ps1` repairs drift without restarting anything. Do not restart WSL, Docker, the dedicated Chrome or review/CD supervisors to reclaim memory while a deployment, review or CI job is active.
+
 ## Language Policy
 
-- Governance/process documentation is written in English.
-- All user-facing chat output must use the language of the user's current request unless the user explicitly requests another language.
-- Apply the same rule to questions, progress updates, summaries, blockers, handoffs, and generated prompt payloads.
-- Explicit language requirements for repository artifacts or external-system messages take precedence only for those artifacts or messages.
-- Templates/checklists in references stay in English unless a repository-specific requirement says otherwise.
+- **User-facing communication:** follow the direct user's explicit applicable language preference; otherwise use the language of their current natural-language request. Default to English for language-neutral invocations (for example, a command plus a task URL/ID) without an explicit language preference. Apply this to questions, progress, blockers, recommendations and final summaries, including after resume.
+- **Agent-to-agent communication: English only.** Every delegation, nested-session instruction, Context Packet's authored prose, specialist result, handoff, peer-agent message, agent-directed prompt (even when copied through the user), and bot-to-bot review exchange must be in English regardless of the user-facing language. The parent translates/summarizes for the user; delegated agents never inherit the user's display language for internal communication.
+- Preserve literal evidence (quotes, code, identifiers, logs and source text) in its original form; provide any necessary English explanation for other agents. Keep machine-required schema keys, statuses and protocol tokens unchanged.
+- Governance/process documentation, templates and checklists are English by default. Existing explicit artifact/external-system language contracts remain scoped to those outputs and cannot override English-only agent exchanges.
 
 ## Runtime SDLC Status
 

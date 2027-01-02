@@ -42,6 +42,12 @@ checkout_deadline=60
 case "${COPILOTTOOLS_CHECKOUT_BOOTSTRAP_TIMEOUT_SECONDS:-}" in
   [1-9]|[1-5][0-9]|60) checkout_deadline="$COPILOTTOOLS_CHECKOUT_BOOTSTRAP_TIMEOUT_SECONDS" ;;
 esac
+
+# Git exports GIT_DIR (for a linked worktree) and may export GIT_WORK_TREE, GIT_INDEX_FILE, GIT_COMMON_DIR and
+# GIT_PREFIX to a hook. The sync below works on other repositories (a CopilotTools clone), so none may be inherited.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_PREFIX GIT_OBJECT_DIRECTORY \
+  GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE GIT_QUARANTINE_PATH
+
 if ! timeout -k 3s "${checkout_deadline}s" pwsh -NoProfile -NonInteractive -File "$sync_script" -TargetRoot "$root" >/dev/null 2>&1; then
   echo "CopilotTools worktree bootstrap timed out or failed; Developer Flow will retry and fail closed if freshness is still unproven." >&2
 fi
