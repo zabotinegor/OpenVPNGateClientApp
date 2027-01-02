@@ -24,11 +24,15 @@ interface ServersV2SyncCoordinator {
      * Returns without saving when no country is selected, the selected country is not found in
      * the cached country list, or the server fetch returns an empty result. Each early-return
      * case logs a diagnostic message at debug or warning level.
+     *
+     * @param fetchedCountries the country list the same refresh has just got, in the language in
+     * force now; without it the list is asked for here.
      */
     suspend fun syncSelectedCountryServers(
         context: Context,
         forceRefresh: Boolean = false,
-        cacheOnly: Boolean = false
+        cacheOnly: Boolean = false,
+        fetchedCountries: List<CountryV2>? = null
     )
 
     /** Whether a country list of this source is stored that the screens can read now. */
@@ -77,7 +81,8 @@ class DefaultServersV2SyncCoordinator(
     override suspend fun syncSelectedCountryServers(
         context: Context,
         forceRefresh: Boolean,
-        cacheOnly: Boolean
+        cacheOnly: Boolean,
+        fetchedCountries: List<CountryV2>?
     ) {
         val rawSelectedCountry = SelectedCountryStore.getSelectedCountry(context)
         val selectedCountry = rawSelectedCountry?.trim()
@@ -89,7 +94,7 @@ class DefaultServersV2SyncCoordinator(
         val selectedCountryCode = SelectedCountryStore.currentServer(context)?.countryCode
             ?: SelectedCountryStore.getServers(context).firstOrNull()?.countryCode
 
-        val countries = try {
+        val countries = fetchedCountries ?: try {
             serversV2Repository.getCountries(
                 context = context,
                 forceRefresh = forceRefresh,

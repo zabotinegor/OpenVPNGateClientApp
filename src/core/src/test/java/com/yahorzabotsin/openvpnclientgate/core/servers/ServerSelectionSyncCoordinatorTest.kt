@@ -362,7 +362,8 @@ class ServerSelectionSyncCoordinatorTest {
         override suspend fun syncSelectedCountryServers(
             context: Context,
             forceRefresh: Boolean,
-            cacheOnly: Boolean
+            cacheOnly: Boolean,
+            fetchedCountries: List<CountryV2>?
         ) = Unit
 
         override suspend fun clearCaches(context: Context) = Unit
@@ -380,7 +381,8 @@ class ServerSelectionSyncCoordinatorTest {
         override suspend fun syncSelectedCountryServers(
             context: Context,
             forceRefresh: Boolean,
-            cacheOnly: Boolean
+            cacheOnly: Boolean,
+            fetchedCountries: List<CountryV2>?
         ) = Unit
 
         override suspend fun clearCaches(context: Context) = Unit
@@ -418,7 +420,8 @@ class ServerSelectionSyncCoordinatorTest {
         override suspend fun syncSelectedCountryServers(
             context: Context,
             forceRefresh: Boolean,
-            cacheOnly: Boolean
+            cacheOnly: Boolean,
+            fetchedCountries: List<CountryV2>?
         ) {
             syncSelectedCountryCallCount++
             lastSelectedCountryForceRefresh = forceRefresh
@@ -438,7 +441,8 @@ class ServerSelectionSyncCoordinatorTest {
         override suspend fun syncSelectedCountryServers(
             context: Context,
             forceRefresh: Boolean,
-            cacheOnly: Boolean
+            cacheOnly: Boolean,
+            fetchedCountries: List<CountryV2>?
         ) {
             throw RuntimeException("simulated sync failure")
         }
@@ -484,7 +488,8 @@ class ServerSelectionSyncCoordinatorTest {
         override suspend fun syncSelectedCountryServers(
             context: Context,
             forceRefresh: Boolean,
-            cacheOnly: Boolean
+            cacheOnly: Boolean,
+            fetchedCountries: List<CountryV2>?
         ) = Unit
 
         override suspend fun clearCaches(context: Context) = Unit
