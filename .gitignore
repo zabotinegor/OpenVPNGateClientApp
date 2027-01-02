@@ -412,3 +412,7 @@ CODE_REVIEW_HANDOFF_*.md
 /.claude/settings.local.json
 **/.claude/settings.local.json
 # END transient-agent-artifacts
+
+# Python bytecode caches
+__pycache__/
+*.py[cod]
